@@ -75,7 +75,9 @@ private final class OverlaySheet: NSView {
     private let frameView = CapturedFrameView()
     private let scrimView = NSView()
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
-    private var lastAnnounced: String?
+    private var shown: String?
+    /// What every sheet shows, so one sentence on several covered displays is announced once.
+    private static var showing: [ObjectIdentifier: String] = [:]
 
     init() {
         super.init(frame: .zero)
@@ -102,8 +104,12 @@ private final class OverlaySheet: NSView {
             noticeLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             noticeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             noticeLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.8),
+            noticeLabel.widthAnchor.constraint(lessThanOrEqualToConstant: Self.noticeMaxWidth),
         ])
     }
+
+    /// A readable line length even on a wide display.
+    private static let noticeMaxWidth: CGFloat = 600
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
@@ -112,16 +118,20 @@ private final class OverlaySheet: NSView {
         super.setFrameSize(newSize)
         frameView.frame = bounds
         scrimView.frame = bounds
-        noticeLabel.preferredMaxLayoutWidth = newSize.width * 0.8
+        noticeLabel.preferredMaxLayoutWidth = min(newSize.width * 0.8, Self.noticeMaxWidth)
     }
 
     func render(_ image: CGImage?) {
         frameView.render(image)
     }
 
+    /// Announced when the wording changes and no other sheet already says it. Clearing resets it,
+    /// so the same notice coming back later is announced again.
     func show(notice: String?) {
-        let isNew = notice != nil && notice != lastAnnounced
-        if isNew { lastAnnounced = notice }
+        let othersSay = Self.showing.contains { $0.key != ObjectIdentifier(self) && $0.value == notice }
+        let isNew = notice != nil && notice != shown && !othersSay
+        shown = notice
+        Self.showing[ObjectIdentifier(self)] = notice
         noticeLabel.stringValue = notice ?? ""
         noticeLabel.isHidden = notice == nil
         if isNew, let notice {

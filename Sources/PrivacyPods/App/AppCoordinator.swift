@@ -27,8 +27,14 @@ final class AppCoordinator {
     private(set) var displayPose: HeadPose?
     /// `false` when another app holds the combination.
     private(set) var isReanchorHotkeyAvailable = true
-    private(set) var captureAvailability: CaptureAvailability = .available
-    /// A lock the away policy asked for did not take effect. Cleared when the user comes back.
+    private(set) var captureAvailability: CaptureAvailability = .available {
+        didSet { noteBlindCover() }
+    }
+    /// A display has been covered blind (no Screen Recording) this launch. The blind notice points
+    /// at a menu item, which must outlive the cover: looking back to reach the menu clears it.
+    private(set) var hasShownBlindCover = false
+    /// A lock the away policy asked for did not take effect. The policy keeps every display
+    /// covered meanwhile; both clear once the owner is provably back (see `releaseHeldLock()`).
     private(set) var didFailToLock = false
     /// Outlives `didFailToLock`: the owner only reads the menu once they are back.
     private(set) var lockFailedAt: Date?
@@ -50,6 +56,7 @@ final class AppCoordinator {
     private var didPostHeadDataNotice = false
 
     private static let lockConfirmationDelay: Duration = .seconds(3)
+    private static let permissionPollInterval: Duration = .seconds(5)
     private static let menuGlanceDuration: Duration = .seconds(1)
     private static let displayPoseInterval: TimeInterval = 0.1
 
@@ -110,18 +117,49 @@ final class AppCoordinator {
     }
 
     func reanchorNow() {
-        guard let display = DisplayInfo.containing(NSEvent.mouseLocation)?.id else { return }
-        gaze.anchor(display, source: .hotkey)
+        guard let display = anchorTarget() else { return }
+        anchor(display)
     }
 
     /// Picking a menu item means looking up at the menu bar, so the pose is taken a moment later.
     /// The display is fixed at the click, since the pointer may already be heading elsewhere.
     func reanchorAfterMenu() {
-        guard let display = DisplayInfo.containing(NSEvent.mouseLocation)?.id else { return }
+        guard let display = anchorTarget() else { return }
         Task { [weak self] in
             try? await Task.sleep(for: Self.menuGlanceDuration)
-            self?.gaze.anchor(display, source: .hotkey)
+            self?.anchor(display)
         }
+    }
+
+    /// The display under the pointer. Beeps when it cannot anchor, so a press without head data is
+    /// not mistaken for success.
+    private func anchorTarget() -> DisplayID? {
+        guard canReanchor, let display = DisplayInfo.containing(NSEvent.mouseLocation)?.id else {
+            NSSound.beep()
+            announce(anchorUnavailableReason ?? "Put the pointer on a display first.")
+            return nil
+        }
+        return display
+    }
+
+    /// Why anchoring cannot run now: the menu item's tooltip and what VoiceOver hears.
+    var anchorUnavailableReason: String? {
+        guard !canReanchor else { return nil }
+        if !settings.settings.isEnabled { return "Cannot anchor while paused." }
+        if status == .protectionOff { return "Nothing uses anchors while blur and lock are both off." }
+        return "Cannot anchor without head data."
+    }
+
+    private func anchor(_ display: DisplayID) {
+        let before = gaze.anchors[display]
+        gaze.anchor(display, source: .hotkey)
+        // The classifier ignores a request on stale head data; an unchanged anchor means it did.
+        guard gaze.anchors[display] != before else {
+            NSSound.beep()
+            announce("Cannot anchor without head data.")
+            return
+        }
+        announce("Anchored \(displayName(display)).")
     }
 
     /// `nil` pauses until `resume()`.
@@ -177,7 +215,8 @@ final class AppCoordinator {
             gazeState: gazeState,
             presenceState: presenceState,
             didFailToLock: didFailToLock,
-            hasUnanchoredDisplay: hasUnanchoredDisplay,
+            unanchoredDisplays: displays.filter { gaze.anchors[$0.id] == nil }.map(\.name),
+            hasOtherDisplays: displays.count > 1,
             displayName: displayName
         )
     }
@@ -188,10 +227,11 @@ final class AppCoordinator {
             lockFailedAt: lockFailedAt,
             lockUntested: !settings.settings.lockTested && settings.settings.awayPolicy != .doNothing
                 && permissions.status(of: .motion) == .granted,
-            failModeUnchosen: !settings.settings.failModeChosen && permissions.status(of: .motion) == .granted,
+            failModeUnchosen: settings.settings.asksFailMode && !settings.settings.failModeChosen
+                && permissions.status(of: .motion) == .granted,
             permissions: permissions.status(of:),
             capture: captureAvailability,
-            isCovering: isCovering,
+            blindCoverShown: hasShownBlindCover,
             isHotkeyAvailable: isReanchorHotkeyAvailable,
             hotkey: settings.settings.reanchorHotkey
         )
@@ -206,33 +246,44 @@ final class AppCoordinator {
     private func finishSetupIfDone() {
         guard !settings.settings.setupFinished, settings.settings.hasDoneSetupSteps, isHeadTrackingReady else { return }
         settings.settings.setupFinished = true
-    }
-
-    var hasUnanchoredDisplay: Bool {
-        displays.contains { gaze.anchors[$0.id] == nil }
+        announce("Setup is done.")
     }
 
     func displayName(_ id: DisplayID) -> String {
         displays.first { $0.id == id }?.name ?? "an unknown display"
     }
 
+    /// Restarting only makes sense while the run gate is open: paused or locked, it would start nothing.
+    var canRestartHeadTracking: Bool {
+        isRunGateOpen && wearState == .unknown(.motionUnavailable)
+    }
+
     var canReanchor: Bool {
-        isRunGateOpen && wearState.isWorn
+        isRunGateOpen && wearState.isWorn && status != .protectionOff
     }
 
     var isLockTested: Bool {
         settings.settings.lockTested
     }
 
+    /// Also the way back for an owner whose AirPods are in the case, so nothing can prove they returned.
     func dismissLockFailure() {
+        announce(didFailToLock ? "Screens unblurred." : "Failed lock dismissed.")
         lockFailedAt = nil
+        releaseHeldLock()
+        recomputeOverlay()
     }
 
     /// Also restarts the tracker after a Motion grant made in System Settings: nothing else would.
+    /// A restart rather than a start, because a refusal at the first prompt leaves the tracker
+    /// running on a dead stream.
     func refreshPermissions() {
+        let couldType = canType
         permissions.refresh()
+        // Overlay advice names typing only when it works.
+        if canType != couldType { recomputeOverlay() }
         if isRunGateOpen, wearState == .unknown(.permissionDenied), permissions.status(of: .motion) == .granted {
-            headTracking.start()
+            restartHeadTracking()
         }
         if captureAvailability == .unavailable(.screenRecordingDenied), permissions.status(of: .screenRecording) == .granted {
             retryCapture()
@@ -245,8 +296,7 @@ final class AppCoordinator {
     }
 
     func retryCapture() {
-        overlay.teardown()
-        recomputeOverlay()
+        overlay.retryCapture()
     }
 
     // MARK: - Subscriptions
@@ -281,6 +331,17 @@ final class AppCoordinator {
                 guard let events = self?.overlay.captureEvents else { return }
                 for await availability in events { self?.captureAvailability = availability }
             },
+            // TCC sends no change notifications, so a grant made in System Settings is picked up
+            // here even with the menu and Status window closed.
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.permissionPollInterval)
+                    guard let self, !Task.isCancelled else { return }
+                    if Permission.allCases.contains(where: { self.permissions.status(of: $0) != .granted }) {
+                        self.refreshPermissions()
+                    }
+                }
+            },
         ]
 
         screenParametersObserver = NotificationCenter.default.addObserver(
@@ -311,6 +372,11 @@ final class AppCoordinator {
         appliedSettings = new
 
         finishSetupIfDone()
+
+        // Asked when the owner chooses to be told, not at the moment head data first drops.
+        if new.failModeChosen, new.failMode == .open, !(old.failModeChosen && old.failMode == .open) {
+            HeadDataNotice.requestAuthorization()
+        }
 
         if new.acceptanceCone != old.acceptanceCone || new.awayGrace != old.awayGrace {
             gaze.update(cone: new.acceptanceCone, awayGrace: new.awayGrace)
@@ -358,12 +424,17 @@ final class AppCoordinator {
         case .sample(let sample):
             publish(pose: sample.pose, at: sample.timestamp)
         case .wearState(let state):
-            if let reason = HeadDataNotice.reasonToPost(
-                from: wearState, to: state, settings: settings.settings, alreadyPosted: didPostHeadDataNotice
-            ) {
+            // A closed run gate (a lock) stops the tracker; that is not head data stopping.
+            if isRunGateOpen,
+                let reason = HeadDataNotice.reasonToPost(
+                    from: wearState, to: state, settings: settings.settings, alreadyPosted: didPostHeadDataNotice
+                )
+            {
                 didPostHeadDataNotice = true
-                HeadDataNotice.post(reason)
+                // One that never arrived does not count, so allowing notifications later still gets one.
+                Task { if !(await HeadDataNotice.post(reason)) { didPostHeadDataNotice = false } }
             }
+            if didPostHeadDataNotice, state.isWorn, !wearState.isWorn { HeadDataNotice.withdraw() }
             wearState = state
             finishSetupIfDone()
             if !state.isWorn {
@@ -384,8 +455,25 @@ final class AppCoordinator {
 
     private func handle(gazeState: GazeState) {
         self.gazeState = gazeState
+        if isOwnerBack(gazeState) { releaseHeldLock() }
         presence.ingest(gaze: gazeState)
         recomputeOverlay()
+    }
+
+    /// The owner's head turning back into an anchor set before the lock was asked for. An anchor
+    /// set since then does not count: a passer-by's typing or hotkey would anchor the display to
+    /// wherever the owner's head happens to be, and so always read as looking at it.
+    private func isOwnerBack(_ gazeState: GazeState) -> Bool {
+        guard let display = gazeState.display, let lockedAt = policy.lockedAt,
+            let anchor = gaze.anchors[display]
+        else { return false }
+        return anchor.capturedAt < lockedAt
+    }
+
+    /// Stands down a lock the policy still holds, pending or failed, once the owner is back.
+    private func releaseHeldLock() {
+        guard policy.releaseLock() else { return }
+        didFailToLock = false
     }
 
     private func handle(presenceState: PresenceState) {
@@ -459,8 +547,10 @@ final class AppCoordinator {
     private func lockFailed() {
         Log.app.error("The screen did not lock; the displays stay blurred instead")
         settings.settings.lockTested = false
-        didFailToLock = isRunGateOpen && presenceState.isAway
+        // Only the policy's own lock holds the cover; a failed Lock Now to Test does not.
+        didFailToLock = policy.response == .lock
         lockFailedAt = Date()
+        if !didFailToLock { announce("The lock did not take. \(Issue.lockAdvice)") }
     }
 
     private func publish(pose: HeadPose, at instant: Date) {
@@ -485,6 +575,7 @@ final class AppCoordinator {
         )
         let hotkey = isReanchorHotkeyAvailable ? settings.settings.reanchorHotkey.label : nil
         isCovering = !toBlur.isEmpty
+        noteBlindCover()
         coversView = isCovering && (gazeState.display.map(toBlur.contains) ?? true)
         var notices: [DisplayID: String] = [:]
         for id in toBlur {
@@ -509,9 +600,8 @@ final class AppCoordinator {
         guard awayResponse < .blur else { return nil }
         // "Away" may be the user looking at this unanchored display, which looking would never clear.
         if gaze == .away, !displayIsAnchored {
-            let input = canType ? "type" : "move the pointer around"
-            return "Looking here? This display is not anchored yet. Put the pointer here and \(input)"
-                + (hotkey.map { ", or press \($0)." } ?? ".")
+            return "Looking here? This display is not anchored yet. "
+                + AppStatus.anchoringAdvice(pointerOn: "here", isLookingThere: true, hotkey: hotkey, canType: canType)
         }
         guard gaze == .unknown else { return nil }
         guard case .unknown(let reason) = wearState else {
@@ -519,12 +609,16 @@ final class AppCoordinator {
         }
         let fix =
             switch reason {
-            case .sampleGap: "Put them back in"
-            case .noHeadphonesConnected: "Connect them"
-            case .permissionDenied: "Choose Allow Motion… in the PrivacyPods menu"
-            case .motionUnavailable: "Choose Status… in the PrivacyPods menu and click Restart Head Tracking"
+            case .sampleGap: "Put them back in or take them from your iPhone"
+            case .noHeadphonesConnected: "Connect your AirPods to this Mac and put them in"
+            case .permissionDenied: "Allow Motion in System Settings"
+            case .motionUnavailable: "Choose Restart\u{00A0}Head\u{00A0}Tracking in the PrivacyPods menu"
             }
-        return "\(reason.title). \(fix), or choose Pause in the PrivacyPods menu."
+        return "\(reason.title). \(fix). To stop the blur, choose Pause in the PrivacyPods menu."
+    }
+
+    private func noteBlindCover() {
+        if isCovering, captureAvailability == .unavailable(.screenRecordingDenied) { hasShownBlindCover = true }
     }
 
     /// An away escalation covers every display whatever the blur mode; a closed run gate clears all.

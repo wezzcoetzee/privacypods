@@ -11,9 +11,11 @@ enum AppStatus: Hashable, Sendable {
     /// `coversScreens` is fail-closed at work.
     case headTracking(WearState.Reason, coversScreens: Bool)
     case notAnchored(coversScreens: Bool)
-    case looking(display: String)
-    /// `unanchoredDisplay`: "away" may really be the user looking at a display with no anchor yet.
-    case lookingAway(unanchoredDisplay: Bool)
+    /// `blursOthers`: only the looked-at display stays readable, and there are others.
+    case looking(display: String, blursOthers: Bool = false)
+    /// `unanchored` names the displays with no anchor yet: "away" may really be the user looking at
+    /// one. `coversScreens` is whether looking away blurs anything (Blur is not off).
+    case lookingAway(unanchored: [String], coversScreens: Bool)
 
     enum Health: Hashable, Sendable {
         case protecting
@@ -27,7 +29,8 @@ enum AppStatus: Hashable, Sendable {
         gazeState: GazeState,
         presenceState: PresenceState,
         didFailToLock: Bool,
-        hasUnanchoredDisplay: Bool = false,
+        unanchoredDisplays: [String] = [],
+        hasOtherDisplays: Bool = false,
         displayName: (DisplayID) -> String
     ) -> AppStatus {
         guard settings.isEnabled else { return .paused(until: settings.resumeAt) }
@@ -37,8 +40,9 @@ enum AppStatus: Hashable, Sendable {
         let coversScreens = settings.failMode == .closed && settings.blurMode != .off
         if case .unknown(let reason) = wearState { return .headTracking(reason, coversScreens: coversScreens) }
         return switch gazeState {
-        case .looking(let id): .looking(display: displayName(id))
-        case .away: .lookingAway(unanchoredDisplay: hasUnanchoredDisplay)
+        case .looking(let id):
+            .looking(display: displayName(id), blursOthers: settings.blurMode == .unfocusedDisplays && hasOtherDisplays)
+        case .away: .lookingAway(unanchored: unanchoredDisplays, coversScreens: settings.blurMode != .off)
         case .unknown: .notAnchored(coversScreens: coversScreens)
         }
     }
@@ -46,18 +50,15 @@ enum AppStatus: Hashable, Sendable {
     var title: String {
         switch self {
         case .paused(let until):
-            until.map {
-                // A time alone is ambiguous across midnight.
-                let day = Calendar.current.isDateInToday($0) ? Date.FormatStyle.DateStyle.omitted : .abbreviated
-                return "Paused until \($0.formatted(date: day, time: .shortened))"
-            } ?? "Paused"
+            until.map { "Paused until \(Self.time($0))" } ?? "Paused"
         case .protectionOff: "Blur and lock are both off"
         case .lockFailed: "Could not lock the screen"
         case .away: "Away"
         case .headTracking(let reason, _): reason.title
         case .notAnchored: "Not anchored"
-        case .looking(let display): "Looking at \(display)"
-        case .lookingAway(let unanchored): unanchored ? "Looking away, or at a display not yet anchored" : "Looking away"
+        case .looking(let display, _): "Looking at \(display)"
+        // One unanchored display is named in the next step; the title only hedges for several.
+        case .lookingAway(let unanchored, _): unanchored.count > 1 ? "Looking away, or at a display not yet anchored" : "Looking away"
         }
     }
 
@@ -69,9 +70,23 @@ enum AppStatus: Hashable, Sendable {
         }
     }
 
-    /// "Readable" rather than "not protecting": walking away can still blur and lock.
+    /// What the status costs the screens. "Readable" rather than "not protecting": walking away
+    /// can still blur and lock.
     var effect: String? {
-        coversScreensMeanwhile.map { $0 ? "Screens blurred." : "Screens readable." }
+        switch self {
+        case .headTracking(_, let covers), .notAnchored(let covers): covers ? "Screens blurred." : "Screens readable."
+        case .lookingAway(_, coversScreens: true): "Screens blurred."
+        case .lockFailed: "Screens stay blurred."
+        case .paused: "Screens readable. Nothing locks."
+        case .looking(_, blursOthers: true): "Other displays blurred."
+        case .protectionOff, .away, .looking, .lookingAway: nil
+        }
+    }
+
+    /// A time alone is ambiguous across midnight, so other days get their date.
+    static func time(_ date: Date) -> String {
+        let day = Calendar.current.isDateInToday(date) ? Date.FormatStyle.DateStyle.omitted : .abbreviated
+        return date.formatted(date: day, time: .shortened)
     }
 
     var summary: String {
@@ -80,7 +95,8 @@ enum AppStatus: Hashable, Sendable {
 
     var isAboutAnchoring: Bool {
         switch self {
-        case .notAnchored, .lookingAway(unanchoredDisplay: true): true
+        case .notAnchored: true
+        case .lookingAway(let unanchored, _): !unanchored.isEmpty
         default: false
         }
     }
@@ -95,34 +111,60 @@ enum AppStatus: Hashable, Sendable {
     }
 
     /// `canType` is whether typing reaches the app, so no instruction names a dead input.
-    func nextStep(hotkey: String?, canType: Bool) -> String? {
+    /// `inStatusWindow` names the window's own controls instead of the menu's.
+    func nextStep(hotkey: String?, canType: Bool, inStatusWindow: Bool = false) -> String? {
         switch self {
         case .paused(let until):
-            until == nil ? "Resume from the menu bar to protect your screens." : nil
+            // The window has its own Resume button, which says it better.
+            until == nil && !inStatusWindow ? "Choose Resume to protect your screens." : nil
         case .protectionOff:
-            "Turn on Blur, or a response for when you walk away, in Settings."
+            "Choose a Blur mode, or a walk-away response in Settings."
         case .lockFailed:
-            nil  // The Lock section says what to do, next to its buttons.
+            "Look at a display to unblur, or choose \(inStatusWindow ? "Unblur Screens below" : "Review Failed Lock")."
         case .headTracking(.noHeadphonesConnected, _):
-            "Connect AirPods Pro, AirPods (3rd generation or later), AirPods Max or Beats Fit Pro to this Mac and put them in."
+            // The supported models are listed in setup step 1 and the README; this line stays short.
+            "Connect your AirPods to this Mac and put them in."
         case .headTracking(.motionUnavailable, _):
-            "Restart head tracking below. If it keeps stopping, these AirPods may not support it: you need AirPods Pro, AirPods (3rd generation or later), AirPods Max or Beats Fit Pro."
+            "Choose Restart Head Tracking. If it keeps stopping, these AirPods may not support head tracking."
         case .headTracking(.sampleGap, _):
-            "Put your AirPods back in. If your iPhone keeps taking them, set them to connect to it only when last connected."
+            "Put your AirPods back in or take them from your iPhone."
+                + (inStatusWindow
+                    ? " If your iPhone keeps taking them, set Connect to This iPhone to When Last Connected in its AirPods settings."
+                    : "")
         case .headTracking(.permissionDenied, _):
-            "Allow Motion below."
-        case .notAnchored, .lookingAway(unanchoredDisplay: true):
-            Self.anchoringAdvice(hotkey: hotkey, canType: canType)
+            "Allow Motion in System Settings."
+        case .lookingAway(let unanchored, _) where unanchored.count == 1:
+            "If you are looking at \(unanchored[0]), it is not anchored yet. "
+                + Self.anchoringAdvice(pointerOn: "on it", isLookingThere: true, hotkey: hotkey, canType: canType, inMenu: !inStatusWindow)
+        case .notAnchored,
+            .lookingAway(unanchored: _, _) where isAboutAnchoring:
+            Self.anchoringAdvice(hotkey: hotkey, canType: canType, inMenu: !inStatusWindow)
         case .away, .looking, .lookingAway:
             nil
         }
     }
 
-    static func anchoringAdvice(for display: String? = nil, hotkey: String?, canType: Bool) -> String {
-        let input = canType ? "type" : "move the pointer around"
-        let start = display.map { "To anchor \($0), put the pointer on it" } ?? "Put the pointer on a display"
-        return "\(start), look at it, and \(input)"
-            + (hotkey.map { ", or press \($0)." } ?? ", or choose Anchor This Display in the PrivacyPods menu.")
+    /// `pointerOn` is where the pointer goes ("on a display", "on it" or "here"). Someone asked about
+    /// the display they are looking at (`isLookingThere`) is not told to look at it. `inMenu` says
+    /// "below" for the menu's own item.
+    static func anchoringAdvice(
+        for display: String? = nil, pointerOn place: String = "on a display", isLookingThere: Bool = false,
+        hotkey: String?, canType: Bool, inMenu: Bool = false
+    ) -> String {
+        let on = display == nil ? place : "on it"
+        let steps =
+            switch (canType, isLookingThere) {
+            case (true, true): "put the pointer \(on) and type"
+            case (true, false): "put the pointer \(on), look at it, and type"
+            case (false, true): "move the pointer around \(on)"
+            // Without typing, moving the pointer on the display is the whole gesture.
+            case (false, false): "look at \(display == nil ? "a display" : "it") and move the pointer around on it"
+            }
+        let sentence = display.map { "To anchor \($0), \(steps)" } ?? steps.prefix(1).uppercased() + steps.dropFirst()
+        // A no-break space keeps "press" and the shortcut on one line.
+        return sentence
+            + (hotkey.map { ", or press\u{00A0}\($0)." }
+                ?? ", or choose Anchor This Display \(inMenu ? "below" : "in the PrivacyPods menu").")
     }
 }
 
@@ -167,11 +209,20 @@ enum Issue: Hashable, Sendable {
     case captureFailed
     case hotkeyTaken(String)
 
-    static func awayRule(canType: Bool) -> String {
-        "You are away once the AirPods show you walking off, or 30 seconds after they disconnect with no \(canType ? "typing or pointer movement" : "pointer movement (typing is not seen without Input Monitoring)")."
+    /// `withDelays` leads with the walk-away delays counting from that moment.
+    static func awayRule(canType: Bool, withDelays: Bool = false) -> String {
+        let rule =
+            "once the AirPods show you walking off, or 30 seconds after they disconnect with no \(canType ? "typing or pointer movement" : "pointer movement")."
+        return withDelays ? "Delays count from when you are away: \(rule)" : "You are away \(rule)"
     }
 
-    static let lockAdvice = "Set Require password to Immediately in Lock Screen settings, or the next lock may fail too."
+    static let retryCaptureTitle = "Retry Display Capture"
+
+    static let lockTestExplanation =
+        "PrivacyPods locks the screen when you walk away. Test it once now, not the first time you leave."
+
+    /// No-break spaces keep the button's name on one line.
+    static let lockAdvice = "In Lock Screen settings, set Require password to Immediately, then choose Lock\u{00A0}Now\u{00A0}to\u{00A0}Test."
 
     /// Worst first. A declined Screen Recording or Input Monitoring is the user's answer, so the
     /// menu stops asking for it.
@@ -181,15 +232,16 @@ enum Issue: Hashable, Sendable {
         failModeUnchosen: Bool,
         permissions: (Permission) -> PermissionStatus,
         capture: CaptureAvailability,
-        isCovering: Bool,
+        blindCoverShown: Bool,
         isHotkeyAvailable: Bool,
         hotkey: Hotkey
     ) -> [Issue] {
         var issues: [Issue] = lockFailedAt.map { [.lockFailed(at: $0)] } ?? []
-        // The blind sheet points the user at this menu line, so it must exist.
-        let blindNow = isCovering && capture == .unavailable(.screenRecordingDenied)
+        // The blind sheet points the user at this menu line, so it must exist, and keep existing
+        // after looking back to reach the menu has cleared the cover.
+        let blindNow = blindCoverShown && capture == .unavailable(.screenRecordingDenied)
         let headTrackingReady = permissions(.motion) == .granted
-        issues += Permission.allCases.compactMap { permission in
+        let permissionIssues: [Issue] = Permission.allCases.compactMap { permission in
             switch permissions(permission) {
             case .granted: nil
             case _ where permission == .screenRecording && blindNow: .permission(permission)
@@ -200,22 +252,35 @@ enum Issue: Hashable, Sendable {
             case .denied, .notDetermined, .unavailable: .permission(permission)
             }
         }
+        issues += permissionIssues.filter(\.badgesIcon)
         if capture == .unavailable(.captureFailed) { issues.append(.captureFailed) }
         if !isHotkeyAvailable { issues.append(.hotkeyTaken(hotkey.label)) }
-        // Setup steps last, in the Status window's step order.
+        // Then the Status window's order: its numbered steps, then the Permissions section.
         if failModeUnchosen { issues.append(.failModeUnchosen) }
         if lockFailedAt == nil, lockUntested { issues.append(.lockUntested) }
-        return issues
+        return issues + permissionIssues.filter { !$0.badgesIcon }
     }
 
     var title: String {
         switch self {
-        case .lockFailed(let at): "Review Failed Lock (\(at.formatted(date: .omitted, time: .shortened)))…"
+        case .lockFailed: "Review Failed Lock…"
         case .permission(let permission): "Allow \(permission.title)…"
-        case .lockUntested: "Test Screen Lock…"
-        case .failModeUnchosen: "Choose What Happens If Head Data Stops…"
-        case .captureFailed: "Retry Display Capture"
-        case .hotkeyTaken: "Change Re-anchor Shortcut…"
+        case .lockUntested: "Test the Lock…"
+        case .failModeUnchosen: "If Head Data Stops…"
+        case .captureFailed: Self.retryCaptureTitle
+        case .hotkeyTaken: "Change Anchor Shortcut…"
+        }
+    }
+
+    /// The menu's detail line for a fault the status line itself does not mention.
+    var menuDetail: String? {
+        switch self {
+        case .lockFailed: "The last lock did not take."
+        case .captureFailed: "Display capture failed, so covered displays are dark."
+        case .hotkeyTaken(let hotkey): Self.hotkeyTakenText(hotkey)
+        case .lockUntested: "The lock has not been tested yet."
+        case .failModeUnchosen: "Choose what happens if head data stops."
+        case .permission: nil
         }
     }
 
@@ -253,7 +318,7 @@ extension PresenceState {
         switch self {
         case .present: "At the Mac"
         case .unknown: "Unknown"
-        case .away(let since): "Away since \(since.formatted(date: .omitted, time: .shortened))"
+        case .away(let since): "Away since \(AppStatus.time(since))"
         }
     }
 }

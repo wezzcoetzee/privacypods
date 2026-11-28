@@ -20,6 +20,8 @@ final class SettingsStore {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         settings = Self.load(from: defaults)
+        // One saved before the shortcut rule would steal typing from every app.
+        if !settings.reanchorHotkey.isAllowed { settings.reanchorHotkey = .reanchorDefault }
         // The system owns login items: the user can remove the app in System Settings, or registration can fail.
         settings.launchAtLogin = SMAppService.mainApp.status == .enabled
     }

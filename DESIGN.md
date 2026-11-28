@@ -121,7 +121,7 @@ The palette is black and white, plus a near-black for covered screens and one si
 ### Neutral
 - **True Black**: Background of every window (Status, Settings) and of the title bar that merges into it. It is also the store-image field.
 - **White**: All text, labels, values and section titles. Rows don't fade their values to gray; a view that needs one value quieter or louder colors it explicitly.
-- **Hairline** (white at 14%): The 1px rule under every section title and every row. It is the only divider in the system.
+- **Hairline** (white at 14%, 40% with Increase Contrast): The 1px rule under every section title and every row. It is the only divider in the system.
 - **Night Glass**: The opaque fill of a covered display, shown when there is no captured frame (no Screen Recording, or a failed stream). Deliberately not pure black.
 - **Glass Scrim** (Night Glass at 35%): The flat tint over a blurred capture.
 - **Glass Scrim, Notice** (Night Glass at 60%): The darker tint used when a display carries a notice line, so the white text can be read over a pale blurred frame. Darker also means more opaque, so it only ever hides more.
@@ -145,7 +145,7 @@ The palette is black and white, plus a near-black for covered screens and one si
 - **Body** (regular, 13px, tabular digits): Row labels and values. Values use monospaced digits so times and percentages don't jitter.
 - **Callout** (regular, 12px): Notices and explanatory lines under a setting.
 - **Caption** (regular, 10px): Permission rationale under a permission title, shown only when there is something to decide.
-- **Overlay notice** (semibold, 17px, centered, max 80% of the display width): The one line on a covered display that says why it is blind, with a soft black text shadow instead of a backing plate.
+- **Overlay notice** (semibold, 17px, centered, at most 600px wide and 80% of the display width): The one line on a covered display that says why it is blind, with a soft black text shadow instead of a backing plate.
 - **Store display** (bold, 64px, line height 1.04, tracking -0.03em; 56px on stacked slides): Store headlines like "Look away. Your screen blurs."
 - **Store body** (regular, 24px, line height 1.38, Soft White): One or two plain sentences under the headline.
 
@@ -190,8 +190,8 @@ All controls are native and invisible: stock AppKit and SwiftUI with no custom s
 
 ### Buttons
 - **Shape:** System push button (macOS rounded rect), regular size.
-- **Style:** Default dark-appearance push button. Titles name the action exactly: "Lock Now to Test", "Allow…", "Open System Settings…", "Try Again", "Dismiss". An ellipsis means the button opens something else.
-- **Placement:** Inline at the end of a row when it fixes that row; otherwise trailing in an 8px-gap row under the explanation.
+- **Style:** Default dark-appearance push button. Titles name the action exactly: "Lock Now to Test", "Allow…", "Open System Settings…", "Try Again", "Unblur Screens" (while a failed lock still covers the screens; "Dismiss" once it does not). An ellipsis means the button opens something else.
+- **Placement:** Inline at the end of a row when it fixes that row; otherwise trailing in an 8px-gap row under the explanation. The one exception is a headline action (Resume while paused, Open Settings… while blur and lock are both off): it sits leading, under the Status headline, because it answers the headline itself.
 
 ### Rows (`LabeledContent` with the pane row style)
 - **Style:** Label on the left, value or control on the right, hairline under, values in tabular digits. Using `LabeledContent` keeps the label tied to its control for VoiceOver.
@@ -199,23 +199,32 @@ All controls are native and invisible: stock AppKit and SwiftUI with no custom s
 
 ### Notices
 - **Warning:** `exclamationmark.triangle.fill` plus one callout-size line, both Attention Orange, 7px vertical padding. Only for things the headline counts. If there is a fix, its button goes on the trailing side of the same line.
+- **Failed lock:** one block, the same in the lock-test setup step and the Lock section: the lock advice as a full-width warning notice, then one row of buttons: Unblur Screens (or Dismiss, once nothing is covered) leading, then Open Lock Screen Settings… and Lock Now to Test trailing, in the order the advice gives them. While a failure stands, the Screen lock row shows only "Failed at" and the test button lives in the block. The Lock section moves to the top of the Status window while a failure stands.
+- **As a row:** a notice is laid out as a row (`PaneNoticeRow`) with its button trailing and a hairline under it, so a section that ends in one closes like any other. The failed-lock block, with its buttons on a row of their own, closes on a hairline too.
+- **Warning to VoiceOver:** a warning notice is read as "Warning: …", so the tone is not carried by the triangle and the orange alone.
 - **Info:** `info.circle` plus one callout-size line, both white. For something worth saying that is not counted as a thing to fix, like a display that overlaps the one you are looking at, or one with no anchor yet. Same layout and trailing button as a warning.
+
+### Explanations
+
+- A caption under a row's label, inside the row's band and above its hairline (`PaneRowLabel`), says what the current value does or how to change it: Blur > Mode, If head data stops, Lock after leaving, Anchor shortcut, Screen lock, setup steps and permission rows. It changes with the value. Prefer this to a tooltip: a tooltip may repeat it, never replace it.
+- What a section's rules are goes in its lead line (When you walk away, Tracking).
+- A status label beside a button that already says the same thing is dropped (no "Not asked yet" beside "Allow…"); the label stays as the button's VoiceOver value.
 
 ### Lead Lines
 - **Style:** one callout-size sentence directly under a section title, laid out as a row with a hairline under it, saying what the rows below are about (Settings > Tracking explains anchors). At most one per section.
 
 ### Setup Steps
-- **Style:** a "Steps" section in the Status window, shown only until first-run setup is finished. Each step is a row: a tabular-digit number in an 18px column, the step in body text, one caption line saying how or why, and its state or control on the right.
+- **Style:** a "Steps" section in the Status window, shown only until first-run setup is finished. Each step is a row: a tabular-digit number in an 18px column, the step in body text, one or two caption lines saying how or why, and its state or control on the right. Displays follows the steps once the AirPods are worn, Detection is hidden until setup is done, and nothing live (Displays, Detection) shows while paused or with blur and lock both off.
 - **Order:** each step waits for the one before it, disabled with "Available once your AirPods are connected." The choice with no default is a segmented control with neither segment selected.
 
 ### Toggles and Pickers
 - **Toggle:** System switch, label hidden (the row label is the label).
 - **Picker:** System pop-up, label hidden. Presets are written the way people say them ("±30°", "After 2 minutes").
-- **Slider:** System slider, 140px wide, with its value shown as a percentage.
+- **Slider:** System slider, 140px wide, between "Light" and "Heavy" end labels; its percentage is the VoiceOver value.
 
 ### Menu Bar Item
 - **Style:** A template SF Symbol from the eye family. `eye` means protecting, `eye.slash` means the screen is blurred, `eye.half.closed` means it can't see you yet, and `eye.trianglebadge.exclamationmark` means it needs attention. Dimmed `pause.circle` means paused, and dimmed `eye.slash.circle` means blur and lock are both off.
-- **Menu:** The status line at the top in semibold menu font, with what it costs the screens and the next step in regular menu font under it, wrapped at 260px, never in a tooltip. Then setup steps and fixes, then actions, then windows (with PrivacyPods Help after About), then Quit.
+- **Menu:** The status line at the top in semibold menu font, with what it costs the screens and the next step in regular menu font under it (or, with no next step, the fault the status does not name), wrapped at a fixed 260px (title and detail alike), never in a tooltip. It is one VoiceOver element. Then "Continue Setup…" while setup is unfinished, fixes, then actions, then windows (with PrivacyPods Help after About), then Quit.
 
 ### Overlay Sheet (signature component)
 Night Glass fill, the blurred capture, the scrim, and an optional centered notice line (17px semibold white, black text shadow at 80% with a 6px blur, wrapping at 80% of the display width). The notice is announced to VoiceOver once per change of wording. It is never interactive and never takes focus.

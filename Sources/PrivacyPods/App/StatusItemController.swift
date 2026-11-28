@@ -11,7 +11,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let statusLineItem = NSMenuItem()
     /// AppKit draws disabled items in the tertiary colour whatever the attributed title says, so the status line is a plain label.
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private static let detailWidth: CGFloat = 260
     private var transientItems: [NSMenuItem] = []
@@ -19,6 +19,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let pauseMenu = NSMenu()
     private let reanchorItem = NSMenuItem(title: "Anchor This Display", action: #selector(reanchorNow), keyEquivalent: "")
     private var blurModeItems: [BlurMode: NSMenuItem] = [:]
+    /// Items moving under the pointer mid-click would be worse than a menu a moment stale, so
+    /// changes while it is open wait for it to close.
+    private var isMenuOpen = false
+    private var refreshWhenClosed = false
     private let blurModeItem = NSMenuItem(title: "Blur", action: nil, keyEquivalent: "")
 
     init(coordinator: AppCoordinator, windows: WindowController) {
@@ -32,12 +36,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         statusItem.menu = menu
 
         observeState()
+        refresh()
     }
 
     private func buildMenu() {
         let menuFontSize = NSFont.menuFont(ofSize: 0).pointSize
         statusLabel.font = .systemFont(ofSize: menuFontSize, weight: .semibold)
         statusLabel.textColor = .labelColor
+        statusLabel.maximumNumberOfLines = 0
+        statusLabel.preferredMaxLayoutWidth = Self.detailWidth
         detailLabel.font = .menuFont(ofSize: menuFontSize)
         detailLabel.textColor = .labelColor
         detailLabel.maximumNumberOfLines = 0
@@ -47,6 +54,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         stack.alignment = .leading
         stack.spacing = 1
         stack.edgeInsets = NSEdgeInsets(top: 4, left: 16, bottom: 4, right: 16)
+        // One element for VoiceOver, so the line is read once, title then detail.
+        stack.setAccessibilityElement(true)
+        stack.setAccessibilityRole(.staticText)
+        statusLabel.setAccessibilityElement(false)
+        detailLabel.setAccessibilityElement(false)
         statusLineItem.view = stack
         menu.addItem(statusLineItem)
         menu.addItem(.separator())
@@ -87,6 +99,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         refresh()
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        if refreshWhenClosed {
+            refreshWhenClosed = false
+            refresh()
+        }
+    }
+
     private func observeState() {
         withObservationTracking {
             _ = coordinator.status
@@ -94,11 +118,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             _ = coordinator.coversView
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.refresh()
-                self?.observeState()
+                guard let self else { return }
+                if self.isMenuOpen { self.refreshWhenClosed = true } else { self.refresh() }
+                self.observeState()
             }
         }
-        refresh()
+    }
+
+    /// During setup every step and unasked permission folds into Continue Setup…. Faults stay
+    /// their own, and so does the Screen Recording item a blind cover points at.
+    private var menuIssues: [Issue] {
+        let settingUp = !coordinator.settings.settings.setupFinished
+        return coordinator.issues.filter { issue in
+            !(settingUp && issue.isSetupStep && !(issue == .permission(.screenRecording) && coordinator.hasShownBlindCover))
+        }
     }
 
     private func refresh() {
@@ -110,14 +143,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             hotkey: coordinator.isReanchorHotkeyAvailable ? settings.reanchorHotkey.label : nil,
             canType: coordinator.canType
         )
-        let detail = [status.effect, nextStep].compactMap { $0 }.joined(separator: " ")
+        // A fault the status line does not mention (a failed lock once you are back) still gets its line.
+        let faultLine = nextStep == nil ? menuIssues.lazy.compactMap(\.menuDetail).first : nil
+        let detail = [status.effect, nextStep ?? faultLine].compactMap { $0 }.joined(separator: " ")
         detailLabel.stringValue = detail
         detailLabel.isHidden = detail.isEmpty
         statusLineItem.view?.setAccessibilityLabel(detail.isEmpty ? status.title : "\(status.title). \(detail)")
-        statusLineItem.view?.frame.size = statusLineItem.view?.fittingSize ?? .zero
         rebuildTransientItems(status: status)
+        fitStatusLine()
 
-        blurModeItem.title = settings.blurMode == .off ? "Blur: Off" : "Blur"
+        // The state is in the title, so it can be read without opening the submenu.
+        blurModeItem.title = "Blur: \(settings.blurMode.shortTitle)"
         if settings.isEnabled {
             pauseItem.title = "Pause"
             pauseItem.action = nil
@@ -127,8 +163,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.title = "Resume"
             pauseItem.action = #selector(resume)
         }
+        // With blur and lock both off there is nothing to pause.
+        pauseItem.isEnabled = status != .protectionOff
         reanchorItem.isEnabled = coordinator.canReanchor
-        reanchorItem.toolTip = coordinator.canReanchor ? nil : "Needs PrivacyPods running and AirPods in."
+        reanchorItem.toolTip = coordinator.anchorUnavailableReason
         reanchorItem.keyEquivalent = coordinator.isReanchorHotkeyAvailable ? settings.reanchorHotkey.keyEquivalent ?? "" : ""
         reanchorItem.keyEquivalentModifierMask = settings.reanchorHotkey.modifiers.eventFlags
         for (mode, item) in blurModeItems {
@@ -137,28 +175,43 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         let issues = coordinator.issues
         let icon = StatusIcon(status: status, issues: issues, coversView: coordinator.coversView)
-        let issueNote = issues.contains(where: \.badgesIcon) ? ", needs attention" : ""
-        statusItem.button?.image = NSImage(systemSymbolName: icon.symbolName, accessibilityDescription: "PrivacyPods: \(status.summary)\(issueNote)")
+        let summary = status.summary.hasSuffix(".") ? status.summary : status.summary + "."
+        let issueNote = issues.contains(where: \.badgesIcon) ? " Needs attention." : ""
+        statusItem.button?.image = NSImage(systemSymbolName: icon.symbolName, accessibilityDescription: "PrivacyPods: \(summary)\(issueNote)")
         statusItem.button?.appearsDisabled = icon.isDimmed
+    }
+
+    /// A fixed wrap width: sizing to `menu.size` fed the menu's own padding back into the view, so
+    /// the text crept to the right edge. Long setup items, the reason to go wider, fold into
+    /// "Continue Setup…".
+    private func fitStatusLine() {
+        guard let view = statusLineItem.view else { return }
+        // A fixed width, so the menu is at least as wide as the wrapped text plus both insets.
+        view.frame.size = NSSize(width: Self.detailWidth + 32, height: view.fittingSize.height)
     }
 
     private func rebuildTransientItems(status: AppStatus) {
         transientItems.forEach(menu.removeItem)
-        transientItems = coordinator.issues.map { issue in
-            let item: NSMenuItem
-            switch issue {
-            case .permission:
-                item = action(issue.title, #selector(requestPermission(_:)))
-            case .captureFailed:
-                item = action(issue.title, #selector(retryCapture))
-            case .hotkeyTaken:
-                item = action(issue.title, #selector(openSettings))
-            case .lockFailed, .lockUntested, .failModeUnchosen:
-                item = action(issue.title, #selector(openStatus))
+        let settingUp = !coordinator.settings.settings.setupFinished
+        let continueSetup = settingUp ? [action("Continue Setup…", #selector(openStatus))] : []
+        let restart = coordinator.canRestartHeadTracking ? [action("Restart Head Tracking", #selector(restartHeadTracking))] : []
+        transientItems =
+            continueSetup + restart
+            + menuIssues.map { issue in
+                let item: NSMenuItem
+                switch issue {
+                case .permission:
+                    item = action(issue.title, #selector(requestPermission(_:)))
+                case .captureFailed:
+                    item = action(issue.title, #selector(retryCapture))
+                case .hotkeyTaken:
+                    item = action(issue.title, #selector(openSettings))
+                case .lockFailed, .lockUntested, .failModeUnchosen:
+                    item = action(issue.title, #selector(openStatus))
+                }
+                item.representedObject = issue
+                return item
             }
-            item.representedObject = issue
-            return item
-        }
         if !transientItems.isEmpty { transientItems.append(.separator()) }
         for (offset, item) in transientItems.enumerated() {
             menu.insertItem(item, at: 2 + offset)
@@ -200,6 +253,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard case .permission(let permission) = sender.representedObject as? Issue else { return }
         windows.showStatus()
         coordinator.request(permission)
+    }
+
+    @objc private func restartHeadTracking() {
+        coordinator.restartHeadTracking()
     }
 
     @objc private func retryCapture() {

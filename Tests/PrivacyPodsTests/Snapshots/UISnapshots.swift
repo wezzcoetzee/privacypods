@@ -143,7 +143,21 @@ private struct Scenario {
             name: "lock-failed-returned", surfaces: [.menu, .status],
             presence: .away(since: .distantPast), failsToLock: true, returned: true,
             configure: { $0.awayPolicy = .lockImmediately }),
-        Scenario(name: "disabled", surfaces: [.menu], configure: { $0.isEnabled = false }),
+        Scenario(name: "disabled", surfaces: [.menu, .status], configure: { $0.isEnabled = false }),
+        Scenario(name: "focused-display", surfaces: [.menu], configure: { $0.blurMode = .unfocusedDisplays }),
+        Scenario(
+            name: "protection-off", surfaces: [.menu, .status],
+            configure: {
+                $0.blurMode = .off; $0.awayPolicy = .doNothing
+            }),
+        // Blur turned on after a setup that had it off: the head-data choice is still owed.
+        Scenario(name: "fail-mode-unchosen", surfaces: [.menu, .status], configure: { $0.failModeChosen = false }),
+        // Connected during setup, but the iPhone has taken the head data.
+        Scenario(
+            name: "setup-no-head-data", surfaces: [.status],
+            wear: .unknown(.sampleGap), gaze: { _ in .unknown }, presence: .unknown,
+            permissions: [.motion: .granted, .screenRecording: .notDetermined, .inputMonitoring: .notDetermined, .bluetooth: .notDetermined],
+            anchored: false, pose: nil, lockTested: false),
         Scenario(name: "unanchored-display", surfaces: [.menu, .status], gaze: { _ in .away }, onlyFirstAnchored: true),
         Scenario(
             name: "degraded", surfaces: [.settings, .status],
@@ -212,6 +226,8 @@ private final class World {
         if scenario.returned {
             await settle()
             presence.send(.present)
+            // Looking back at a display anchored before the lock is what proves the owner is back.
+            gaze.send(scenario.gaze(primary))
         }
         await settle()
     }
@@ -381,15 +397,27 @@ private final class FakeInput: InputActivityProviding {
 
 @MainActor
 private final class FakeGaze: GazeClassifying {
-    let state: GazeState
-    let events = AsyncStream<GazeState> { _ in }
+    private(set) var state: GazeState
+    let events: AsyncStream<GazeState>
+    private let continuation: AsyncStream<GazeState>.Continuation
     private(set) var anchors: [DisplayID: DisplayAnchor] = [:]
 
-    init(_ state: GazeState) { self.state = state }
+    init(_ state: GazeState) {
+        self.state = state
+        (events, continuation) = AsyncStream.makeStream()
+    }
+
+    func send(_ state: GazeState) {
+        self.state = state
+        continuation.yield(state)
+    }
 
     func ingest(_ event: HeadTrackingEvent) {}
+    /// Each display gets its own direction, 40° apart, as real displays side by side would, so
+    /// a second display reads as out of range rather than overlapping the first.
     func anchor(_ display: DisplayID, source: DisplayAnchor.Source) {
-        anchors[display] = DisplayAnchor(display: display, pose: HeadPose(yaw: 0, pitch: 0), capturedAt: Date(), source: source)
+        let yaw = anchors[display]?.pose.yaw ?? Degrees(Double(anchors.count) * 40)
+        anchors[display] = DisplayAnchor(display: display, pose: HeadPose(yaw: yaw, pitch: 0), capturedAt: Date(), source: source)
     }
     func retainOnly(_ displays: Set<DisplayID>) {}
     func update(cone: AcceptanceCone, awayGrace: TimeInterval) {}
@@ -401,6 +429,7 @@ private final class FakeOverlay: OverlayControlling {
     let captureEvents = AsyncStream<CaptureAvailability> { _ in }
     init(_ availability: CaptureAvailability) { captureAvailability = availability }
     func setBlurred(_ displays: Set<DisplayID>, radius: Double, notices: [DisplayID: String]) {}
+    func retryCapture() {}
     func teardown() {}
 }
 

@@ -3,13 +3,15 @@ import CoreBluetooth
 import IOKit.hid
 
 /// Input Monitoring is read from IOKit because `CGPreflightListenEventAccess` cannot tell denied from never asked.
+/// Observable, so the menu bar icon and menu follow a grant or a revoke as soon as a refresh sees it.
 @MainActor
+@Observable
 final class PermissionAuditor: PermissionAuditing {
-    private let motion: HeadphoneMotionTracker
+    @ObservationIgnored private let motion: HeadphoneMotionTracker
     /// Screen Recording preflight cannot tell denied from never asked; once asked, a continued `false` means denied.
-    private var hasRequestedScreenRecording: Bool
+    @ObservationIgnored private var hasRequestedScreenRecording: Bool
     private var cachedStatuses: [Permission: PermissionStatus] = [:]
-    private var bluetoothProbe: CBCentralManager?
+    @ObservationIgnored private var bluetoothProbe: CBCentralManager?
 
     init(motion: HeadphoneMotionTracker) {
         self.motion = motion
@@ -66,10 +68,10 @@ final class PermissionAuditor: PermissionAuditing {
         }
     }
 
+    /// Writes only on a change, so a poll that finds nothing new wakes no observer.
     func refresh() {
-        for permission in Permission.allCases {
-            cachedStatuses[permission] = currentStatus(of: permission)
-        }
+        let current = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, currentStatus(of: $0)) })
+        if current != cachedStatuses { cachedStatuses = current }
     }
 
     private func currentStatus(of permission: Permission) -> PermissionStatus {

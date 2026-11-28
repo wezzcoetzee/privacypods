@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 
 @main
 enum PrivacyPodsMain {
@@ -14,7 +15,7 @@ enum PrivacyPodsMain {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private let settings = SettingsStore()
     private var coordinator: AppCoordinator?
     private var windows: WindowController?
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.windows = windows
         statusItemController = StatusItemController(coordinator: coordinator, windows: windows)
         NSApp.mainMenu = makeMainMenu()
+        UNUserNotificationCenter.current().delegate = self
         coordinator.start()
 
         if shouldOpenStatus(coordinator.permissions) {
@@ -54,6 +56,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static let statusShownKey = "dev.wesley.privacypods.statusShownOnce"
+
+    /// The once-a-launch notice must show even while a PrivacyPods window is in front.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+
+    /// The only notification is head data stopping; the Status window says what to do about it.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run { windows?.showStatus() }
+    }
 
     /// Hidden in an accessory app, but its key equivalents still reach the key window (⌘W, ⌘,).
     private func makeMainMenu() -> NSMenu {

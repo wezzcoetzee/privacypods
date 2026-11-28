@@ -12,7 +12,7 @@ enum BlurMode: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
         switch self {
         case .off: "Off"
         case .whenLookingAway: "When you look away"
-        case .unfocusedDisplays: "Displays you're not looking at"
+        case .unfocusedDisplays: "Displays you are not looking at"
         }
     }
 
@@ -20,7 +20,16 @@ enum BlurMode: String, Hashable, Sendable, Codable, CaseIterable, Identifiable {
         switch self {
         case .off: "Off"
         case .whenLookingAway: "When You Look Away"
-        case .unfocusedDisplays: "Displays You're Not Looking At"
+        case .unfocusedDisplays: "Displays You Are Not Looking At"
+        }
+    }
+
+    /// After "Blur: " in the menu, short enough to keep the menu its usual width.
+    var shortTitle: String {
+        switch self {
+        case .off: "Off"
+        case .whenLookingAway: "Looking Away"
+        case .unfocusedDisplays: "Other Displays"
         }
     }
 }
@@ -154,8 +163,17 @@ extension AppSettings {
         failModeChosen = true
     }
 
+    /// `nil` until the owner has chosen, so setup and Settings never show a default as a choice.
+    var chosenFailMode: FailMode? {
+        get { failModeChosen ? failMode : nil }
+        set { if let newValue { choose(failMode: newValue) } }
+    }
+
+    /// With Blur off nothing would cover the screens, so there is nothing to choose.
+    var asksFailMode: Bool { blurMode != .off }
+
     var hasDoneSetupSteps: Bool {
-        failModeChosen && (lockTested || awayPolicy == .doNothing)
+        (failModeChosen || !asksFailMode) && (lockTested || awayPolicy == .doNothing)
     }
 }
 

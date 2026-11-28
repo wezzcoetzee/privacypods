@@ -61,6 +61,10 @@ final class DisplaySurface {
         capture.resize(to: display.frame.size)
     }
 
+    func restartCapture() {
+        capture.restart()
+    }
+
     func teardown() {
         fadeGeneration += 1
         isShown = false
