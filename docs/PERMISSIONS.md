@@ -101,10 +101,12 @@ rather than breaking it, so it never badges the menu bar icon.
 ## Checking status without a change notification
 
 TCC does not notify processes when a grant changes underneath them, so `PermissionAuditing.refresh()`
-re-reads every status. The Status window calls it every two seconds while it is open, and
-the menu calls it each time it opens, since it lists unasked permissions (and a declined Screen
-Recording while a display is covered blind) under the status line; a grant made in System
-Settings therefore appears without relaunching. A Motion grant also restarts head tracking,
+re-reads every status. The Status window calls it every two seconds while it is open, the
+menu calls it each time it opens, and `AppCoordinator` calls it every five seconds while any
+permission is not granted, so the menu bar icon and a blind display follow a grant made in
+System Settings with every window closed. `PermissionAuditor` is `@Observable` and writes only
+on a change, so a refresh that finds something new updates the icon and menu, and one that finds
+nothing wakes no one. A Motion grant also restarts head tracking,
 which had refused to start without it. `WindowController` drops a closed window instead of caching it, so the view
 and its polling loop die with the window rather than running forever behind a window nobody can
 see. Do not cache a status anywhere else.
@@ -115,8 +117,10 @@ see. Do not cache a status anywhere else.
 and the only other sign is the menu bar icon. `HeadDataNotice` posts one notification per launch,
 the first time that happens, so someone working in public hears about it.
 
-**Requesting it:** `UNUserNotificationCenter.requestAuthorization` runs the first time there is
-a notification to show, never at launch, so first run asks for nothing it does not need. It is
+**Requesting it:** `UNUserNotificationCenter.requestAuthorization` runs when the owner chooses
+Stay readable (in setup or Settings), since that is the choice the notification serves, and again
+before posting. Never at launch, so first run asks for nothing it does not need, and never at the
+moment head data drops, so the first warning is not a system prompt. It is
 not a `Permission` and not in the Status window: declining it changes nothing else.
 
 **Without it:** no notification. The icon still changes, and the Status window and menu still

@@ -17,7 +17,8 @@ leaving and never locks; it only blurs if you ask it to.
 - Reads head orientation from your AirPods and works out which display you are looking at.
 - Blurs the displays you are not looking at, or every display when you look away. Your choice.
 - Notices when you stand up and leave, and locks the screen after a delay you set. If the lock
-  does not take, the menu bar says so and the displays stay blurred.
+  does not take, the menu bar says so and the displays stay blurred until you look at them
+  with your AirPods in, or dismiss the failure. Moving the mouse does not clear it.
 - Treats a missing signal as a missing signal, never as an absent user: it can blur, if you ask
   it to, but silence alone never decides you left and never locks. You count as away once the
   AirPods show you walking off, or 30 seconds after they disconnect with no typing or pointer
@@ -127,15 +128,15 @@ Settings are grouped by what they decide. The names below are the ones in the wi
 
 | Section | Setting | Default | Notes |
 | --- | --- | --- | --- |
-| Blur | Mode | When you look away | Or displays you're not looking at, or off. Also in the menu |
-| Blur | If head data stops | Asked on first run | Stay readable or Blur, with neither picked for you; until you choose, screens stay readable. Blur covers the screens while the AirPods send nothing; a sensor gap never locks. While it is Stay readable, the first gap of each launch is a notification |
+| Blur | Mode | When you look away | Or displays you are not looking at, or off. A line under it says what the chosen mode does. Also in the menu |
+| Blur | Blur after looking away | 0.7 seconds | How long you must look away before it counts. Presets from 0.3 to 3 seconds |
 | Blur | Strength | Middle | A slider from Light to Heavy |
+| Blur | If head data stops | Asked on first run, unless Blur is off | Stay readable or Blur, with neither picked for you; until you choose, screens stay readable. Blur covers the screens while the AirPods send nothing; a sensor gap never locks. While it is Stay readable, the first gap of each launch is a notification |
 | When you walk away | Response | Blur, then lock | Or lock immediately, or do nothing |
-| When you walk away | Blur after, Lock after | 5 seconds, 30 seconds | Presets from 5 seconds to 10 minutes, both counted from when you leave. Lock is always later than blur |
+| When you walk away | Blur after leaving, Lock after leaving | 5 seconds, 30 seconds | Presets from 5 seconds to 10 minutes, both counted from when you leave. Lock is always later than blur |
 | Tracking | Horizontal range, Vertical range | ±25°, ±20° | Presets from ±10° to ±45°. How far your head can turn or tilt from a display's anchor and still count. Widen if the app loses you at a corner |
-| Tracking | Look-away delay | 0.7 seconds | How long you must look away before it counts. Presets from 0.3 to 3 seconds |
-| Tracking | Re-anchor shortcut | ⌃⌥⌘R | Anchors the display under the pointer. Click it and press a new combination with ⌃ or ⌥; Reset goes back to the default |
-| General | Launch at login | Off | If macOS holds the login item for approval, System Settings opens at the right pane |
+| Tracking | Anchor shortcut | ⌃⌥⌘R | Anchors the display under the pointer. Click it and press a key with ⌃ or ⌥ and one more modifier; Reset goes back to the default |
+| Startup | Launch at login | Off | If macOS holds the login item for approval, System Settings opens at the right pane |
 
 Pausing is in the menu, not in Settings: Pause > For 1 Hour, or Until I Resume or Quit, then
 Resume. A timed pause
@@ -161,25 +162,26 @@ declined either, the menu stops asking; the Status window still shows the row.
 
 Every lock is checked. Once Motion is allowed, and until a lock has worked, the menu offers "Test
 Screen Lock…" (after anything that needs fixing) and the Status window has Lock Now to Test, so
-the first real lock is not also the first try. The Status window keeps the lock in one row: Not
-tested yet, Works, or Failed at a time, with one Lock Now to Test button. A failure resets it to
-untested. If no lock follows
-within three seconds, the menu says so while you are away and keeps a "Review Failed Lock
-(14:02)…" line after you return. It opens the Status window, which explains the usual cause (the
+the first real lock is not also the first try. The Status window keeps the lock in one row: a
+Lock Now to Test button, with Works or Failed at a time beside it once tested. A failure resets it
+to untested and moves the Lock section to the top of the window. If no lock follows
+within three seconds, the menu says so while you are away and keeps a "Review Failed
+Lock…" line after you return. It opens the Status window, which explains the usual cause (the
 display-sleep fallback only locks when Require password is set to Immediately), links to Lock
 Screen settings, has Lock Now to Test, and lets you dismiss it.
 
 On first launch the Status window walks through setup, each step waiting for the one before it:
-connect your AirPods (macOS then asks for Motion), choose what happens if they go quiet, and
-test the lock. The lock step only appears when walking away locks. Until you answer the second
-step, the menu lists "Choose What Happens If Head Data Stops…" with the other setup steps. The
-same window offers Launch
+connect your AirPods (macOS then asks for Motion), choose what happens if head data stops, and
+test the lock. The lock step only appears when walking away locks. The headline stays "Set up
+PrivacyPods" and counts the steps left until all of them are done, and until then the menu has a
+"Continue Setup…" line that opens the window. The same window offers Launch
 at login: a privacy tool that is not running after a restart protects nothing. Once setup is
 done it stays done; a lock that fails later shows in the Lock section instead. Clicking a
 permission line in the menu asks for it straight away, with the Status window behind the prompt.
 
 The menu leads with the status line, then what it costs the screens and the next step, if there
-is one, in plain text under it. PrivacyPods Help opens this README.
+is one, in plain text under it. With no next step, that line names a fault the status does not
+(a lock that failed while you were away, a taken shortcut). PrivacyPods Help opens this README.
 
 ## Building
 
@@ -239,7 +241,7 @@ xcodebuild -project PrivacyPods.xcodeproj -scheme PrivacyPods \
 ## Known limitations
 
 - **Yaw drifts.** Anchoring hides it as long as you keep typing. If you read for twenty minutes
-  without touching anything, the anchor will be stale when you come back. The re-anchor shortcut fixes it.
+  without touching anything, the anchor will be stale when you come back. The anchor shortcut fixes it.
 - **Bluetooth proximity is coarse.** `IOBluetoothDevice.rawRSSI()` returns 0 on modern macOS, so
   the only working source is a `system_profiler` subprocess that takes about a second. Proximity
   is a slow corroborating signal, never a trigger on its own.

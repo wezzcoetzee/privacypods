@@ -149,7 +149,7 @@ All are `@MainActor` and `AnyObject`.
 | `HeadTrackingProviding` | HeadTracking | `events: AsyncStream<HeadTrackingEvent>`, `wearState`, `start()`, `stop()` |
 | `InputActivityProviding` | Gaze | `events: AsyncStream<InputActivity>`, `start()`, `stop()` |
 | `GazeClassifying` | Gaze | `state`, `events: AsyncStream<GazeState>`, `anchors`, `ingest(_:)`, `anchor(_:source:)`, `retainOnly(_:)`, `update(cone:awayGrace:)` |
-| `OverlayControlling` | Overlay | `captureAvailability`, `captureEvents: AsyncStream<CaptureAvailability>`, `setBlurred(_:radius:notices:)`, `teardown()` |
+| `OverlayControlling` | Overlay | `captureAvailability`, `captureEvents: AsyncStream<CaptureAvailability>`, `setBlurred(_:radius:notices:)`, `retryCapture()`, `teardown()` |
 | `PresenceProviding` | Presence | `state`, `events: AsyncStream<PresenceState>`, `ingest(_:)` x3, `start()`, `stop()` |
 | `ScreenLocking` | Presence | `isLocked`, `events: AsyncStream<Bool>`, `lock() -> Bool` |
 | `PermissionAuditing` | App | `status(of:)`, `request(_:)`, `refresh()` |

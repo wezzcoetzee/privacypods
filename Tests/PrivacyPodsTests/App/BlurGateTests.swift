@@ -96,6 +96,20 @@ struct BlurGateTests {
         #expect(open.title == covered.title)
     }
 
+    @Test("Looking away says it blurs only when Blur is on")
+    func lookingAwaySaysWhatItCosts() {
+        var blurOff = AppSettings()
+        blurOff.blurMode = .off
+        #expect(status(gaze: .away, presence: .present).effect == "Screens blurred.")
+        // Blur off with a walk-away response still running: looking away changes nothing.
+        #expect(status(gaze: .away, presence: .present, settings: blurOff).effect == nil)
+
+        var focused = AppSettings()
+        focused.blurMode = .unfocusedDisplays
+        #expect(status(presence: .present, settings: focused).effect == nil)
+        #expect(status(presence: .present, settings: focused, hasOtherDisplays: true).effect == "Other displays blurred.")
+    }
+
     @Test("The icon tells chosen-off, can't-see, covering and broken apart")
     func iconTellsTheTruth() {
         let looking = AppStatus.looking(display: "DELL")
@@ -108,7 +122,7 @@ struct BlurGateTests {
         #expect(icon(looking, [.hotkeyTaken("⌃⌥⌘R")]).symbolName == "eye.trianglebadge.exclamationmark")
         // Degrading permissions and setup steps are listed but do not badge.
         #expect(icon(looking, [.permission(.inputMonitoring), .permission(.screenRecording), .lockUntested]).symbolName == "eye")
-        #expect(icon(.lookingAway(unanchoredDisplay: false), covers: true).symbolName == "eye.slash")
+        #expect(icon(.lookingAway(unanchored: [], coversScreens: true), covers: true).symbolName == "eye.slash")
         #expect(icon(noAirPods).symbolName == "eye.half.closed")
         // Dimming is kept for what the user switched off, so a dim icon always means "you chose this".
         #expect(icon(.paused(until: nil)).isDimmed)
@@ -128,7 +142,7 @@ struct BlurGateTests {
             failModeUnchosen: false,
             permissions: { statuses[$0]! },
             capture: .unavailable(.captureFailed),
-            isCovering: false,
+            blindCoverShown: false,
             isHotkeyAvailable: false,
             hotkey: .reanchorDefault
         )
@@ -137,15 +151,15 @@ struct BlurGateTests {
         // replaces the "untested" step.
         #expect(issues == [.lockFailed(at: failedAt), .captureFailed, .hotkeyTaken("⌃⌥⌘R")])
 
-        // Once head tracking can work, the optional permission is offered, and the setup steps come
-        // last, in the order the Status window takes them: they are steps, not faults.
+        // Once head tracking can work, the optional permission is offered after the setup steps, in
+        // the order the Status window takes them: they are steps, not faults.
         var ready = statuses
         ready[.motion] = .granted
         let untested = Issue.current(
             lockFailedAt: nil, lockUntested: true, failModeUnchosen: true, permissions: { ready[$0]! },
-            capture: .available, isCovering: false, isHotkeyAvailable: true, hotkey: .reanchorDefault
+            capture: .available, blindCoverShown: false, isHotkeyAvailable: true, hotkey: .reanchorDefault
         )
-        #expect(untested == [.permission(.screenRecording), .failModeUnchosen, .lockUntested])
+        #expect(untested == [.failModeUnchosen, .lockUntested, .permission(.screenRecording)])
         #expect(untested.allSatisfy { $0.isSetupStep })
     }
 
@@ -158,7 +172,7 @@ struct BlurGateTests {
                 failModeUnchosen: false,
                 permissions: { $0 == .screenRecording ? .denied : .granted },
                 capture: .unavailable(.screenRecordingDenied),
-                isCovering: covering,
+                blindCoverShown: covering,
                 isHotkeyAvailable: true,
                 hotkey: .reanchorDefault
             )
@@ -182,7 +196,7 @@ struct BlurGateTests {
             AppCoordinator.overlayNotice(gaze: gaze, wearState: wear, awayResponse: away, hotkey: "⌃⌥⌘R", canType: true)
         }
         #expect(notice(.unknown, .unknown(.sampleGap))?.contains("Put them back in") == true)
-        #expect(notice(.unknown, .unknown(.noHeadphonesConnected))?.contains("Connect them") == true)
+        #expect(notice(.unknown, .unknown(.noHeadphonesConnected))?.contains("Connect your AirPods") == true)
         #expect(notice(.unknown, .worn)?.contains("⌃⌥⌘R") == true)
         // Looking back clears a normal look-away blur; it needs no words.
         #expect(notice(.away, .worn) == nil)
@@ -227,7 +241,8 @@ struct BlurGateTests {
         gaze: GazeState = .looking(DisplayID(1)),
         presence: PresenceState,
         didFailToLock: Bool = false,
-        settings: AppSettings = AppSettings()
+        settings: AppSettings = AppSettings(),
+        hasOtherDisplays: Bool = false
     ) -> AppStatus {
         var settings = settings
         settings.isEnabled = isEnabled
@@ -237,6 +252,7 @@ struct BlurGateTests {
             gazeState: gaze,
             presenceState: presence,
             didFailToLock: didFailToLock,
+            hasOtherDisplays: hasOtherDisplays,
             displayName: { _ in "Built-in Display" }
         )
     }

@@ -11,6 +11,8 @@ struct Pane<Content: View>: View {
             .padding(.top, 12)
             .padding(.bottom, 20)
             .frame(width: width, alignment: .leading)
+            // Its ideal height, never squeezed: rows would otherwise shrink unevenly to fit.
+            .fixedSize(horizontal: false, vertical: true)
             .background(Color.black)
             .foregroundStyle(.white)
             .labeledContentStyle(PaneRowStyle())
@@ -62,12 +64,58 @@ struct PaneNotice: View {
     var body: some View {
         Label(text, systemImage: tone == .warning ? "exclamationmark.triangle.fill" : "info.circle")
             .foregroundStyle(tone == .warning ? Color.orange : .white)
+            // The triangle and the orange are visual; VoiceOver hears the tone in words.
+            .accessibilityLabel(tone == .warning ? "Warning: \(text)" : text)
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 7)
     }
 }
 
+/// A notice laid out as a row: the notice, any button on the trailing side, and a hairline under
+/// both, so a section ending in one closes like any other.
+struct PaneNoticeRow<Trailing: View>: View {
+    let text: String
+    var tone: PaneNotice.Tone = .warning
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                PaneNotice(text: text, tone: tone)
+                Spacer()
+                trailing
+            }
+            Hairline()
+        }
+    }
+}
+
+extension PaneNoticeRow where Trailing == EmptyView {
+    init(text: String, tone: PaneNotice.Tone = .warning) {
+        self.init(text: text, tone: tone) { EmptyView() }
+    }
+}
+
+/// A row's label with a caption under it, inside the row's band: what the value does, or how to
+/// change it.
+struct PaneRowLabel: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let detail {
+                Text(detail)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// One callout sentence laid out as a row under a section title: what the rows below are about.
 struct PaneLead: View {
     let text: String
 
@@ -82,10 +130,13 @@ struct PaneLead: View {
     }
 }
 
-private struct Hairline: View {
+/// Firmer under Increase Contrast, like the system's own separators.
+struct Hairline: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
         Rectangle()
-            .fill(.white.opacity(0.14))
+            .fill(.white.opacity(contrast == .increased ? 0.4 : 0.14))
             .frame(height: 1)
     }
 }

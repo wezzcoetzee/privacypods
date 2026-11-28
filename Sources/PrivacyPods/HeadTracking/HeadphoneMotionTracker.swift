@@ -26,7 +26,9 @@ final class HeadphoneMotionTracker: HeadTrackingProviding {
     private var generation = 0
 
     init() {
-        (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(100))
+        // Unbounded: wear changes share the stream with 50 Hz samples, and a bounded buffer would
+        // drop the oldest event, wear change or not, after a main-actor stall.
+        (events, continuation) = AsyncStream.makeStream()
 
         queue = OperationQueue()
         queue.name = "dev.wesley.privacypods.head-motion"

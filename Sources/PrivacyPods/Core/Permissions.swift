@@ -18,21 +18,28 @@ enum Permission: String, Hashable, Sendable, CaseIterable, Identifiable {
         }
     }
 
-    var rationale: String {
+    var rationale: String { "\(purpose) \(cost)" }
+
+    /// PrivacyPods works without these, only less well, so they never hold setup open.
+    var isOptional: Bool { self == .screenRecording || self == .inputMonitoring }
+
+    var purpose: String {
         switch self {
-        case .motion:
-            "Reads AirPods head orientation. Without it there is no gaze tracking at all."
-        case .screenRecording:
-            "Captures each display so the overlay can blur what is actually on screen."
-        case .inputMonitoring:
-            "Notices typing, so anchors set themselves and typing counts as being here. Without it, only the pointer and the shortcut do, and you can be locked while typing with the AirPods out."
-        case .bluetooth:
-            "Checks how far away the AirPods are, to back up walk-away detection. Without it, walking away is judged from head motion and input alone."
+        case .motion: "Reads AirPods head orientation."
+        case .screenRecording: "Captures each display so the overlay can blur what is actually on screen."
+        case .inputMonitoring: "Notices typing, to set anchors and tell that you are here."
+        case .bluetooth: "Checks how far away the AirPods are, to back up walk-away detection."
         }
     }
 
-    var systemSettingsNote: String? {
-        self == .screenRecording ? "System Settings lists it as Screen & System Audio Recording." : nil
+    /// What going without it costs: all a declined permission's row needs to say.
+    var cost: String {
+        switch self {
+        case .motion: "Without it there is no head tracking at all."
+        case .screenRecording: "Without it, covered displays go dark."
+        case .inputMonitoring: "Without it, typing is ignored."
+        case .bluetooth: "Without it, distance is not checked."
+        }
     }
 
     var settingsURL: URL {

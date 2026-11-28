@@ -6,55 +6,71 @@ struct SettingsView: View {
 
     /// Kept while another response is selected so switching back preserves them.
     @State private var timings = AwayTimings()
+    /// Re-read while open: Stay readable promises a notification, so say when it cannot come.
+    @State private var notificationsOff = false
 
     var body: some View {
         Pane(width: 480) {
             PaneSection(title: "Blur") {
-                LabeledContent("Mode") {
+                LabeledContent {
                     Picker("Mode", selection: $settings.settings.blurMode) {
                         ForEach(BlurMode.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
+                } label: {
+                    PaneRowLabel(title: "Mode", detail: modeExplanation)
                 }
-                .help(
-                    "When you look away: every display blurs while you are looking at none of them. Displays you're not looking at: every display except the one you are looking at stays blurred."
-                )
-                if settings.settings.blurMode == .off, settings.settings.awayPolicy != .doNothing {
-                    Text("Walking away still blurs every display.")
-                        .font(.callout)
-                        .padding(.vertical, 7)
-                }
-                LabeledContent("If head data stops") {
-                    Picker(
-                        "If head data stops",
-                        selection: Binding(
-                            get: { settings.settings.failMode },
-                            set: { settings.settings.choose(failMode: $0) }
-                        )
-                    ) {
-                        ForEach(FailMode.allCases) { Text($0.title).tag($0) }
+                LabeledContent {
+                    presetPicker("Blur after looking away", $settings.settings.awayGrace, presets: Self.gracePresets) {
+                        $0 == 1 ? "1 second" : String(format: "%g seconds", $0)
                     }
-                    .labelsHidden()
-                    .fixedSize()
                     .disabled(settings.settings.blurMode == .off)
+                } label: {
+                    PaneRowLabel(title: "Blur after looking away", detail: settings.settings.blurMode == .off ? "Blur is off." : nil)
                 }
-                .help(
-                    settings.settings.blurMode == .off
-                        ? "Blur is off, so there is nothing to cover."
-                        : "What the screens do while the AirPods send no head data: out, in the case, or taken by your iPhone. This never locks the Mac.")
-
+                .help("How long a glance away lasts before it counts. Looking back is immediate.")
                 LabeledContent("Strength") {
-                    Text("Light").accessibilityHidden(true)
+                    let canBlur = !(settings.settings.blurMode == .off && settings.settings.awayPolicy == .doNothing)
+                    Text("Light").accessibilityHidden(true).foregroundStyle(canBlur ? .white : .secondary)
                     Slider(value: $settings.settings.blurRadius, in: Self.strengthRange) { Text("Strength") }
                         .labelsHidden()
                         .frame(width: 140)
+                        .disabled(!canBlur)
                         .accessibilityValue("\(strengthPercent) percent")
-                    Text("Heavy").accessibilityHidden(true)
+                    Text("Heavy").accessibilityHidden(true).foregroundStyle(canBlur ? .white : .secondary)
+                }
+                LabeledContent {
+                    Picker("If head data stops", selection: $settings.settings.chosenFailMode) {
+                        if !settings.settings.failModeChosen { Text("Not chosen yet").tag(FailMode?.none) }
+                        ForEach(FailMode.allCases) { Text($0.title).tag(Optional($0)) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!settings.settings.asksFailMode)
+                } label: {
+                    PaneRowLabel(title: "If head data stops", detail: failModeExplanation)
+                }
+                if settings.settings.blurMode != .off, settings.settings.chosenFailMode == .open, notificationsOff {
+                    PaneNoticeRow(text: "Notifications are off, so head data stopping goes unannounced.", tone: .info) {
+                        Button("Open Notifications…") { NSWorkspace.shared.open(Self.notificationSettings) }.fixedSize()
+                    }
                 }
             }
 
             PaneSection(title: "When you walk away") {
+                if settings.settings.awayPolicy != .doNothing {
+                    PaneLead(
+                        text: Issue.awayRule(canType: coordinator.canType, withDelays: settings.settings.awayPolicy != .lockImmediately))
+                    if !coordinator.canType {
+                        PaneNoticeRow(text: "Typing needs Input Monitoring.", tone: .info) {
+                            let denied = coordinator.permissions.status(of: .inputMonitoring) == .denied
+                            Button(denied ? "Open System Settings…" : "Allow…") { coordinator.request(.inputMonitoring) }
+                                .fixedSize()
+                                .accessibilityLabel(denied ? "Open System Settings for Input Monitoring" : "Allow Input Monitoring")
+                        }
+                    }
+                }
                 LabeledContent("Response") {
                     Picker("Response", selection: awayPolicyKind) {
                         Text("Do nothing").tag(AwayPolicyKind.doNothing)
@@ -65,25 +81,23 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 if case .blurThenLock(let blurAfter, let lockAfter) = settings.settings.awayPolicy {
-                    LabeledContent("Blur after") {
-                        delayPicker("Blur after", \.blurAfter, choices: AwayTimings.presets(below: lockAfter, keeping: blurAfter))
+                    LabeledContent {
+                        delayPicker("Blur after leaving", \.blurAfter, choices: AwayTimings.presets(below: lockAfter, keeping: blurAfter))
+                    } label: {
+                        PaneRowLabel(title: "Blur after leaving", detail: "Always before the lock.")
                     }
-                    LabeledContent("Lock after") {
-                        delayPicker("Lock after", \.lockAfter, choices: AwayTimings.presets(above: blurAfter, keeping: lockAfter))
+                    LabeledContent {
+                        delayPicker("Lock after leaving", \.lockAfter, choices: AwayTimings.presets(above: blurAfter, keeping: lockAfter))
+                    } label: {
+                        PaneRowLabel(title: "Lock after leaving", detail: "Always after the blur.")
                     }
-                }
-                if settings.settings.awayPolicy != .doNothing {
-                    Text(Issue.awayRule(canType: coordinator.canType) + (settings.settings.awayPolicy == .lockImmediately ? "" : " Delays count from then."))
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
                 }
             }
 
             PaneSection(title: "Tracking") {
                 PaneLead(
                     text:
-                        "Each display is anchored to where your head points while you work on it. The ranges set how far you can turn or tilt away from that and still count as looking at it."
+                        "Each display is anchored where your head points as you work on it or press the shortcut; the ranges set how far you can turn or tilt from there."
                 )
                 LabeledContent("Horizontal range") {
                     presetPicker("Horizontal range", degrees(\.yawHalfAngle), presets: Self.rangePresets) { "±\(Int($0))°" }
@@ -93,25 +107,26 @@ struct SettingsView: View {
                     presetPicker("Vertical range", degrees(\.pitchHalfAngle), presets: Self.rangePresets) { "±\(Int($0))°" }
                 }
                 .help("How far you can tilt your head from a display and still count as looking at it.")
-                LabeledContent("Look-away delay") {
-                    presetPicker("Look-away delay", $settings.settings.awayGrace, presets: Self.gracePresets) {
-                        $0 == 1 ? "1 second" : String(format: "%g seconds", $0)
-                    }
-                }
-                .help("How long a glance away lasts before it counts. Looking back is immediate.")
-                LabeledContent("Re-anchor shortcut") {
+                LabeledContent {
                     if settings.settings.reanchorHotkey != .reanchorDefault {
-                        Button("Reset") { settings.settings.reanchorHotkey = .reanchorDefault }
+                        Button("Reset") {
+                            settings.settings.reanchorHotkey = .reanchorDefault
+                            // The button goes away with the click, so the result is spoken.
+                            announce("Anchor shortcut reset to \(Hotkey.reanchorDefault.label).")
+                        }
+                        .accessibilityLabel("Reset anchor shortcut")
                     }
                     HotkeyRecorder(hotkey: $settings.settings.reanchorHotkey)
+                } label: {
+                    PaneRowLabel(title: "Anchor shortcut", detail: "Click it, then press \(Hotkey.rule).")
                 }
                 .help("Anchors the display under the pointer to where your head is now.")
                 if !coordinator.isReanchorHotkeyAvailable {
-                    PaneNotice(text: Issue.hotkeyTakenText(settings.settings.reanchorHotkey.label) + " Record a different one.")
+                    PaneNoticeRow(text: Issue.hotkeyTakenText(settings.settings.reanchorHotkey.label))
                 }
             }
 
-            PaneSection(title: "General") {
+            PaneSection(title: "Startup") {
                 LabeledContent("Launch at login") {
                     Toggle("Launch at login", isOn: $settings.settings.launchAtLogin)
                         .labelsHidden()
@@ -120,12 +135,40 @@ struct SettingsView: View {
                 LoginItemApprovalNotice(isOn: settings.settings.launchAtLogin)
             }
         }
+        .task {
+            while !Task.isCancelled {
+                notificationsOff = await HeadDataNotice.areNotificationsOff()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
         .onAppear {
             if case .blurThenLock(let blurAfter, let lockAfter) = settings.settings.awayPolicy {
                 timings = AwayTimings(blurAfter: blurAfter, lockAfter: lockAfter)
             }
         }
     }
+
+    private var modeExplanation: String {
+        switch settings.settings.blurMode {
+        case .whenLookingAway: "Every display blurs when you look away."
+        case .unfocusedDisplays: "Only the display you are looking at stays readable."
+        case .off:
+            settings.settings.awayPolicy == .doNothing
+                ? "Nothing blurs when you look away."
+                : "Nothing blurs when you look away. Walking away still blurs every display."
+        }
+    }
+
+    private var failModeExplanation: String {
+        guard settings.settings.asksFailMode else { return "Blur is off, so there is nothing to cover." }
+        return switch settings.settings.chosenFailMode {
+        case nil: "Until you choose, screens stay readable. Neither choice locks the Mac."
+        case .open: "Screens stay readable, with a notification once per launch. Never locks the Mac."
+        case .closed: "Every display blurs until head data is back. Never locks the Mac."
+        }
+    }
+
+    private static let notificationSettings = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
     private static let strengthRange: ClosedRange<Double> = 20...120
     private static let rangePresets: [Double] = [10, 15, 20, 25, 30, 35, 40, 45]

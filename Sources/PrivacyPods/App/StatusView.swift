@@ -22,6 +22,12 @@ struct StatusView: View {
     private var settings: AppSettings { coordinator.settings.settings }
     private var isSettingUp: Bool { !settings.setupFinished }
     private var locks: Bool { settings.awayPolicy != .doNothing }
+    /// Live rows only while something acts on them (not paused, not with blur and lock both off),
+    /// and during setup only once anchoring can work.
+    private var showsDisplays: Bool {
+        coordinator.isHeadTrackingReady && settings.isEnabled && coordinator.status != .protectionOff
+            && (!isSettingUp || coordinator.wearState.isWorn)
+    }
 
     var body: some View {
         let issues = coordinator.issues
@@ -31,22 +37,41 @@ struct StatusView: View {
             : isSettingUp ? [] : [.motion]
         let needsPermissions = shownPermissions.contains { permission in
             let status = statuses[permission] ?? .notDetermined
-            return status == .notDetermined || (permission == .motion && status != .granted)
+            // After setup an unasked optional permission waits in its usual place.
+            return permission == .motion ? status != .granted : isSettingUp && status == .notDetermined
         }
+        let showsLock =
+            !isSettingUp
+            && (coordinator.lockFailedAt != nil || issues.contains(.lockUntested) || (coordinator.isLockTested && locks))
+        // A failed lock is the one fault worth leading with: it sits right under the headline that counts it.
+        let lockLeads = showsLock && coordinator.lockFailedAt != nil
         Pane(width: 520) {
             headline(issues: issues)
-            if isSettingUp { setupSteps }
+            if lockLeads { lock }
+            if isSettingUp {
+                setupSteps
+            } else if issues.contains(.failModeUnchosen) {
+                // Blur turned on after setup: the step the headline counts needs a place.
+                PaneSection(title: "Head data") {
+                    LabeledContent {
+                        failModePicker
+                    } label: {
+                        PaneRowLabel(title: "If head data stops", detail: Self.failModeCaption)
+                    }
+                }
+            }
+            // During setup, anchoring is what comes after the steps.
+            if isSettingUp, showsDisplays { displays }
             if needsPermissions { permissions(shownPermissions) }
-            if coordinator.isHeadTrackingReady {
+            if showsDisplays, !isSettingUp {
                 displays
                 detection
             }
-            if !isSettingUp,
-                coordinator.lockFailedAt != nil || issues.contains(.lockUntested)
-                    || (coordinator.isLockTested && locks)
-            {
-                lock
+            if !showsDisplays, !coordinator.isReanchorHotkeyAvailable {
+                // Counted in the headline, so it needs a place even while Displays is hidden.
+                PaneSection(title: "Anchor shortcut") { hotkeyNotice }
             }
+            if showsLock, !lockLeads { lock }
             if !needsPermissions, !shownPermissions.isEmpty { permissions(shownPermissions) }
             if offersLaunchAtLogin { startup }
         }
@@ -62,30 +87,51 @@ struct StatusView: View {
     private func headline(issues: [Issue]) -> some View {
         let status = coordinator.status
         let toFix = issues.filter { !$0.isSetupStep }.count
+        // Optional permissions are offered, not owed: they do not keep setup open.
+        let optional = issues.filter { if case .permission = $0 { $0.isSetupStep } else { false } }.count
         VStack(alignment: .leading, spacing: 6) {
-            if isSettingUp, !coordinator.isHeadTrackingReady {
-                Text("Set up PrivacyPods")
-                    .font(.system(size: 17, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(setupSummary(coversScreens: status.coversScreensMeanwhile)).fixedSize(horizontal: false, vertical: true)
-                if toFix > 0 { fixCount(toFix) }
-            } else {
-                Text(status.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if let effect = status.effect { Text(effect) }
-                if openedDuringSetup, !isSettingUp { Text("Setup is done.") }
-                if let step = status.nextStep(hotkey: hotkey, canType: coordinator.canType) {
-                    Text(step).fixedSize(horizontal: false, vertical: true)
-                }
-                let toSetUp = issues.filter(\.isSetupStep).count
+            // Setup keeps its own headline until it is finished, so the steps stay the one thing to do.
+            if isSettingUp {
+                headlineTitle("Set up PrivacyPods")
+                Text(setupSummary(status: status)).fixedSize(horizontal: false, vertical: true)
                 if toFix > 0 {
                     fixCount(toFix)
-                } else if toSetUp > 0, !isSettingUp {
-                    Text(toSetUp == 1 ? "1 setup step below." : "\(toSetUp) setup steps below.")
+                } else if optional > 0 {
+                    optionalCount(optional)
+                }
+            } else {
+                headlineTitle(status.title)
+                if let effect = status.effect { Text(effect) }
+                let toSetUp = issues.filter(\.isSetupStep).count - optional
+                if openedDuringSetup, toSetUp == 0 { Text("Setup is done.") }
+                if let step = status.nextStep(hotkey: hotkey, canType: coordinator.canType, inStatusWindow: true) {
+                    Text(step).fixedSize(horizontal: false, vertical: true)
+                }
+                if toFix > 0 {
+                    fixCount(toFix)
+                } else if toSetUp > 0 {
+                    Text(toSetUp == 1 ? "1 more step below." : "\(toSetUp) more steps below.")
+                } else if optional > 0 {
+                    optionalCount(optional)
                 }
             }
+            // Where the next step is a switch the window can flip, it gets a button here.
+            switch status {
+            case .paused: Button("Resume", action: coordinator.resume).fixedSize().padding(.top, 2)
+            case .protectionOff: Button("Open Settings…", action: openSettings).fixedSize().padding(.top, 2)
+            default: EmptyView()
+            }
         }
+    }
+
+    private func headlineTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 17, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func optionalCount(_ count: Int) -> some View {
+        Text(count == 1 ? "1 optional permission below." : "\(count) optional permissions below.")
     }
 
     private func fixCount(_ count: Int) -> some View {
@@ -93,10 +139,18 @@ struct StatusView: View {
             .foregroundStyle(.orange)
     }
 
-    private func setupSummary(coversScreens: Bool?) -> String {
-        let count = locks ? "Three steps." : "Two steps."
-        guard let coversScreens else { return count }
-        return "\(count) Until the first is done, screens stay \(coversScreens ? "blurred" : "readable")."
+    private func setupSummary(status: AppStatus) -> String {
+        let steps =
+            [coordinator.isHeadTrackingReady] + (settings.asksFailMode ? [settings.failModeChosen] : [])
+            + (locks ? [coordinator.isLockTested] : [])
+        let left = steps.filter { !$0 }.count
+        // A pause, or connected AirPods that send nothing, would otherwise go unnamed up here.
+        let named: String? =
+            switch status {
+            case .paused, .headTracking(.sampleGap, _), .headTracking(.motionUnavailable, _): "\(status.title)."
+            default: nil
+            }
+        return [left == 1 ? "1 step left." : "\(left) steps left.", named, status.effect].compactMap(\.self).joined(separator: " ")
     }
 
     private var setupSteps: some View {
@@ -107,85 +161,98 @@ struct StatusView: View {
                 Text(connectionStep).foregroundStyle(statuses[.motion] == .denied ? .orange : .white)
                 if statuses[.motion] == .denied {
                     Button("Open System Settings…") { coordinator.request(.motion) }.fixedSize()
+                        .accessibilityLabel("Open System Settings for Motion")
+                } else if coordinator.wearState == .unknown(.noHeadphonesConnected) {
+                    Button("Open Bluetooth Settings…") { NSWorkspace.shared.open(Self.bluetoothSettings) }.fixedSize()
+                } else if coordinator.canRestartHeadTracking {
+                    Button("Restart Head Tracking", action: coordinator.restartHeadTracking).fixedSize()
                 }
             } label: {
                 StepLabel(
                     number: 1, title: "Connect your AirPods",
                     detail: statuses[.motion] == .denied
-                        ? Permission.motion.rationale
+                        ? Permission.motion.cost
                         : ready
-                            ? nil
-                            : "AirPods Pro, AirPods (3rd generation or later), AirPods Max or Beats Fit Pro. macOS then asks to allow Motion.")
+                            ? trackerFault
+                            : "AirPods Pro, AirPods (3rd generation or later), AirPods Max or Beats Fit Pro.")
             }
-            LabeledContent {
-                Picker("If they go quiet", selection: chosenFailMode) {
-                    ForEach(FailMode.allCases) { Text($0.title).tag(Optional($0)) }
+            if settings.asksFailMode {
+                LabeledContent {
+                    failModePicker.disabled(!ready)
+                } label: {
+                    StepLabel(number: 2, title: "If head data stops", detail: ready ? Self.failModeCaption : waiting)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .disabled(!ready)
-            } label: {
-                StepLabel(
-                    number: 2, title: "If they go quiet",
-                    detail: ready
-                        ? "Out, in the case, or taken by your iPhone. This never locks the Mac."
-                        : waiting)
             }
             if locks {
                 LabeledContent {
                     if ready { lockState }
-                    Button("Lock Now to Test", action: coordinator.lockNow).fixedSize().disabled(!ready)
+                    if coordinator.lockFailedAt == nil {
+                        Button("Lock Now to Test", action: coordinator.lockNow).fixedSize().disabled(!ready)
+                            .accessibilityValue(coordinator.isLockTested ? "Works" : "Not tested yet")
+                    }
                 } label: {
                     StepLabel(
-                        number: 3, title: "Test the lock",
-                        detail: !ready
-                            ? waiting
-                            : coordinator.lockFailedAt != nil
-                                ? Issue.lockAdvice
-                                : coordinator.isLockTested
-                                    ? nil
-                                    : "PrivacyPods locks the screen when you walk away. Test it once now, so the first time is not when you have already gone.")
+                        number: settings.asksFailMode ? 3 : 2, title: "Test the lock",
+                        detail: !ready || coordinator.isLockTested || coordinator.lockFailedAt != nil
+                            ? (ready ? nil : waiting)
+                            : Issue.lockTestExplanation)
                 }
-                if coordinator.lockFailedAt != nil { lockRemedies.padding(.top, 8) }
+                if coordinator.lockFailedAt != nil { lockFailure }
             }
         }
     }
 
-    private var connectionStep: String {
-        if statuses[.motion] == .denied { return "Motion not allowed" }
-        if coordinator.wearState == .unknown(.noHeadphonesConnected) { return "Waiting" }
-        return statuses[.motion] == .granted ? "Connected" : "Waiting for Motion"
+    private static let failModeCaption = "Keep screens readable, or blur them until head data is back. Neither locks the Mac."
+
+    private var failModePicker: some View {
+        Picker("If head data stops", selection: Bindable(coordinator.settings).settings.chosenFailMode) {
+            ForEach(FailMode.allCases) { Text($0.title).tag(Optional($0)) }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .accessibilityValue(settings.failModeChosen ? settings.failMode.title : "Not chosen yet")
     }
 
-    private var chosenFailMode: Binding<FailMode?> {
-        Binding(
-            get: { settings.failModeChosen ? settings.failMode : nil },
-            set: { if let mode = $0 { coordinator.settings.settings.choose(failMode: mode) } }
-        )
+    private var connectionStep: String {
+        if statuses[.motion] == .denied { return "Motion not allowed" }
+        // Open Bluetooth Settings… stands in for "Waiting" while nothing is connected.
+        if coordinator.wearState == .unknown(.noHeadphonesConnected) { return "" }
+        guard statuses[.motion] == .granted else { return "Answer the Motion prompt" }
+        return coordinator.wearState.isWorn ? "Connected" : trackerLabel
+    }
+
+    /// Detection is hidden during setup, so step 1 says why connected AirPods are silent.
+    private var trackerFault: String? {
+        switch coordinator.wearState {
+        case .unknown(.sampleGap): "Put your AirPods back in or take them from your iPhone."
+        case .unknown(.motionUnavailable): "If it keeps stopping, these AirPods may not support head tracking."
+        default: nil
+        }
     }
 
     private func permissions(_ shown: [Permission]) -> some View {
         PaneSection(title: "Permissions") {
             if statuses.values.allSatisfy({ $0 == .granted }) && statuses.count == Permission.allCases.count {
-                LabeledContent(Permission.allCases.map(\.title).formatted(.list(type: .and)), value: "All allowed")
+                LabeledContent("All permissions", value: "Allowed")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(Permission.allCases.map(\.title).formatted(.list(type: .and))): all allowed")
             } else {
                 ForEach(shown) { permission in
                     PermissionRow(
                         permission: permission,
                         status: statuses[permission] ?? .notDetermined,
                         isCounted: coordinator.issues.contains { $0 == .permission(permission) && !$0.isSetupStep },
+                        isWorn: coordinator.wearState.isWorn,
                         request: coordinator.canRequest(permission) ? { coordinator.request(permission) } : nil
                     )
                 }
             }
             if coordinator.captureAvailability == .unavailable(.captureFailed),
-                let notice = coordinator.captureAvailability.notice
+                let notice = Issue.captureFailed.menuDetail
             {
-                HStack {
-                    PaneNotice(text: notice)
-                    Spacer()
-                    Button("Try Again", action: coordinator.retryCapture).fixedSize()
+                PaneNoticeRow(text: notice) {
+                    Button(Issue.retryCaptureTitle, action: coordinator.retryCapture).fixedSize()
                 }
             }
         }
@@ -194,37 +261,48 @@ struct StatusView: View {
     private var lock: some View {
         let failedAt = coordinator.lockFailedAt
         return PaneSection(title: "Lock") {
-            LabeledContent("Screen lock") {
+            LabeledContent {
                 lockState
-                Button("Lock Now to Test", action: coordinator.lockNow).fixedSize()
+                if failedAt == nil {
+                    Button("Lock Now to Test", action: coordinator.lockNow).fixedSize()
+                        .accessibilityValue(coordinator.isLockTested ? "Works" : "Not tested yet")
+                }
+            } label: {
+                PaneRowLabel(
+                    title: "Screen lock",
+                    detail: failedAt == nil && !coordinator.isLockTested ? Issue.lockTestExplanation : nil)
             }
-            if failedAt != nil || !coordinator.isLockTested {
-                Text(
-                    failedAt != nil
-                        ? Issue.lockAdvice
-                        : "PrivacyPods locks the screen when you walk away. Test it once now, so the first time is not when you have already gone."
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-                lockRemedies.padding(.top, 8)
-            }
+            if failedAt != nil { lockFailure }
         }
     }
 
     @ViewBuilder
     private var lockState: some View {
         if let failedAt = coordinator.lockFailedAt {
-            Text("Failed at \(failedAt.formatted(date: .omitted, time: .shortened))").foregroundStyle(.orange)
-        } else {
-            Text(coordinator.isLockTested ? "Works" : "Not tested yet")
+            Text("Failed at \(AppStatus.time(failedAt))").foregroundStyle(.orange)
+        } else if coordinator.isLockTested {
+            // Untested needs no label: the test button beside it says so.
+            Text("Works")
         }
     }
 
-    private var lockRemedies: some View {
-        HStack {
-            Spacer()
-            Button("Open Lock Screen Settings…") { NSWorkspace.shared.open(Self.lockScreenSettings) }
-            if coordinator.lockFailedAt != nil { Button("Dismiss", action: coordinator.dismissLockFailure) }
+    /// The same block in setup step 3 and the Lock section. While the failure still covers the
+    /// screens, the way out says so. The buttons follow the advice in its order: the settings,
+    /// then the test; the way out stands apart on the leading side.
+    private var lockFailure: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneNotice(text: Issue.lockAdvice)
+            HStack {
+                Button(coordinator.didFailToLock ? "Unblur Screens" : "Dismiss", action: coordinator.dismissLockFailure)
+                    .fixedSize()
+                    .accessibilityHint(coordinator.didFailToLock ? "Clears the blur and this notice" : "Clears this notice")
+                Spacer()
+                Button("Open Lock Screen Settings…", action: openLockScreenSettings).fixedSize()
+                Button("Lock Now to Test", action: coordinator.lockNow).fixedSize()
+                    .accessibilityValue("Failed")
+            }
+            .padding(.vertical, 7)
+            Hairline()
         }
     }
 
@@ -240,53 +318,74 @@ struct StatusView: View {
     }
 
     private var displays: some View {
-        let explainsAnchoring = coordinator.canReanchor && !coordinator.status.isAboutAnchoring
+        // During setup the headline belongs to the steps, so the advice lives here instead.
+        let explainsAnchoring = coordinator.canReanchor && (isSettingUp || !coordinator.status.isAboutAnchoring)
+        let unanchored = coordinator.displays.filter { coordinator.gaze.anchors[$0.id] == nil }
         return PaneSection(title: "Displays") {
+            // A counted fault leads the section rather than trailing the last display's row.
+            if !coordinator.isReanchorHotkeyAvailable { hotkeyNotice }
             ForEach(coordinator.displays) { display in
                 let state = anchorState(for: display.id)
                 LabeledContent(display.name, value: state.title)
+                    .accessibilityElement(children: .combine)
                     .help(anchorSource(for: display.id))
                 switch state {
                 case .overlapping:
-                    HStack {
-                        PaneNotice(
-                            text: "\(display.name) overlaps the display you're looking at, so PrivacyPods can mix them up. Narrow Horizontal range to fix it.",
-                            tone: .info)
-                        Spacer()
+                    PaneNoticeRow(
+                        text:
+                            "\(display.name) overlaps the display you are looking at, so PrivacyPods can mix them up. Narrow Horizontal or Vertical range to fix it.",
+                        tone: .info
+                    ) {
                         Button("Open Settings…", action: openSettings).fixedSize()
                     }
-                case .notAnchored where explainsAnchoring:
-                    PaneNotice(text: AppStatus.anchoringAdvice(for: display.name, hotkey: hotkey, canType: coordinator.canType), tone: .info)
+                case .notAnchored where explainsAnchoring && unanchored.count == 1:
+                    PaneNoticeRow(text: AppStatus.anchoringAdvice(for: display.name, hotkey: hotkey, canType: coordinator.canType), tone: .info)
                 default:
                     EmptyView()
                 }
             }
-            if !coordinator.isReanchorHotkeyAvailable {
-                HStack {
-                    PaneNotice(text: Issue.hotkeyTakenText(coordinator.settings.settings.reanchorHotkey.label))
-                    Spacer()
-                    Button("Change Re-anchor Shortcut…", action: openSettings).fixedSize()
-                }
+            // Several unanchored displays share one line rather than repeating it under each.
+            if explainsAnchoring, unanchored.count > 1 {
+                PaneNoticeRow(text: AppStatus.anchoringAdvice(hotkey: hotkey, canType: coordinator.canType), tone: .info)
             }
+        }
+    }
+
+    private var hotkeyNotice: some View {
+        PaneNoticeRow(text: Issue.hotkeyTakenText(coordinator.settings.settings.reanchorHotkey.label)) {
+            Button("Change Anchor Shortcut…", action: openSettings).fixedSize()
         }
     }
 
     private var detection: some View {
         PaneSection(title: "Detection") {
             LabeledContent("AirPods") {
-                Text(wearDescription)
-                if coordinator.wearState == .unknown(.motionUnavailable) {
+                Text(trackerLabel)
+                if coordinator.canRestartHeadTracking {
                     Button("Restart Head Tracking", action: coordinator.restartHeadTracking).fixedSize()
                 }
             }
-            LabeledContent("Presence", value: coordinator.presenceState.title)
-                .help(Issue.awayRule(canType: coordinator.canType))
+            LabeledContent {
+                Text(coordinator.presenceState.title)
+            } label: {
+                // Unknown is the state that needs the rule spelled out; otherwise it stays a tooltip.
+                PaneRowLabel(
+                    title: "Presence",
+                    detail: coordinator.presenceState == .unknown ? Issue.awayRule(canType: coordinator.canType) : nil)
+            }
+            .accessibilityElement(children: .combine)
+            .help(Issue.awayRule(canType: coordinator.canType))
         }
     }
 
     // MARK: - Helpers
 
     private static let lockScreenSettings = URL(string: "x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension")!
+    private static let bluetoothSettings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!
+
+    private func openLockScreenSettings() {
+        NSWorkspace.shared.open(Self.lockScreenSettings)
+    }
 
     private var hotkey: String? {
         coordinator.isReanchorHotkeyAvailable ? coordinator.settings.settings.reanchorHotkey.label : nil
@@ -296,7 +395,11 @@ struct StatusView: View {
     private func pollPermissions() async {
         while !Task.isCancelled {
             coordinator.refreshPermissions()
-            statuses = Self.read(coordinator.permissions)
+            let fresh = Self.read(coordinator.permissions)
+            for permission in Permission.allCases where fresh[permission] == .granted && statuses[permission] != .granted {
+                announce("\(permission.title) allowed.")
+            }
+            statuses = fresh
             try? await Task.sleep(for: .seconds(2))
         }
     }
@@ -305,24 +408,27 @@ struct StatusView: View {
         Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, permissions.status(of: $0)) })
     }
 
-    private var wearDescription: String {
+    /// Short enough for a row value; the headline and menu use the full title.
+    private var trackerLabel: String {
         switch coordinator.wearState {
         case .worn: "Worn"
-        case .unknown(let reason): reason.title
+        case .unknown(.sampleGap): "No head data"
+        case .unknown(.motionUnavailable): "Stopped"
+        case .unknown(.noHeadphonesConnected): "Not connected"
+        case .unknown(.permissionDenied): "Motion not allowed"
         }
     }
 
     private enum AnchorState {
-        case notAnchored, lookingHere, anchored, inRange, outOfRange
+        case notAnchored, lookingHere, notLookingHere, anchored
         case overlapping
 
         var title: String {
             switch self {
             case .notAnchored: "Not anchored yet"
             case .lookingHere: "Looking here"
+            case .notLookingHere: "Not looking here"
             case .anchored: "Anchored"
-            case .inRange: "In range"
-            case .outOfRange: "Out of range"
             case .overlapping: "Overlapping"
             }
         }
@@ -331,16 +437,19 @@ struct StatusView: View {
     private func anchorState(for id: DisplayID) -> AnchorState {
         guard let anchor = coordinator.gaze.anchors[id] else { return .notAnchored }
         if coordinator.gazeState == .looking(id) { return .lookingHere }
+        // Without a head pose there is nothing to compare against: the anchor is all there is to say.
         guard let pose = coordinator.displayPose else { return .anchored }
-        guard coordinator.settings.settings.acceptanceCone.contains(pose.offset(from: anchor.pose)) else { return .outOfRange }
-        return coordinator.gazeState.display == nil ? .inRange : .overlapping
+        // In range while looking at another display means the two can be mixed up.
+        let inRange = coordinator.settings.settings.acceptanceCone.contains(pose.offset(from: anchor.pose))
+        return inRange && coordinator.gazeState.display != nil ? .overlapping : .notLookingHere
     }
 
     private func anchorSource(for id: DisplayID) -> String {
         switch coordinator.gaze.anchors[id]?.source {
         case .hotkey: "Anchored with the shortcut."
-        case .sustainedInput: "Anchored automatically, from typing or pointer movement."
-        case nil: "Put the pointer on this display, look at it, and type or press the shortcut."
+        case .sustainedInput:
+            coordinator.canType ? "Anchored automatically, from typing or pointer movement." : "Anchored automatically, from pointer movement."
+        case nil: AppStatus.anchoringAdvice(hotkey: hotkey, canType: coordinator.canType)
         }
     }
 }
@@ -353,14 +462,7 @@ private struct StepLabel: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("\(number)").monospacedDigit().frame(width: 18, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let detail {
-                    Text(detail)
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            PaneRowLabel(title: title, detail: detail)
         }
         .accessibilityElement(children: .combine)
     }
@@ -370,34 +472,42 @@ private struct PermissionRow: View {
     let permission: Permission
     let status: PermissionStatus
     let isCounted: Bool
+    let isWorn: Bool
     let request: (() -> Void)?
 
     var body: some View {
         LabeledContent {
             HStack {
-                Text(statusText)
-                    .foregroundStyle(isCounted ? .orange : .white)
-                    .fixedSize()
+                if showsStatusLabel {
+                    Text(statusText)
+                        .foregroundStyle(isCounted ? .orange : .white)
+                        .fixedSize()
+                }
                 if let request {
                     let title = status == .denied ? "Open System Settings…" : "Allow…"
                     Button(title, action: request)
                         .fixedSize()
                         .accessibilityLabel(status == .denied ? "Open System Settings for \(permission.title)" : "Allow \(permission.title)")
+                        .accessibilityValue(statusText)
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(permission.title)
-                if status != .granted, request != nil {
-                    Text(
-                        [permission.rationale, status == .denied ? permission.systemSettingsNote : nil]
-                            .compactMap { $0 }.joined(separator: " ")
-                    )
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            PaneRowLabel(
+                title: permission.title,
+                // Once declined, the purpose is moot: the row says what going without it costs.
+                detail: status == .granted || request == nil
+                    ? nil
+                    : status == .denied && !showsStatusLabel
+                        ? "Not allowed. \(permission.cost)"
+                        : permission.isOptional ? "Optional. \(permission.rationale)" : permission.rationale)
         }
+    }
+
+    /// Beside a button the label only repeats it ("Allow…" means not asked yet) and squeezes the
+    /// caption, so an uncounted denial says "Not allowed." in the caption instead. A counted one
+    /// keeps its orange label, because the headline points at it.
+    private var showsStatusLabel: Bool {
+        request == nil || isCounted
     }
 
     private var statusText: String {
@@ -405,7 +515,7 @@ private struct PermissionRow: View {
         if status == .notDetermined, request == nil {
             switch permission {
             case .motion: return "Asked when head tracking starts"
-            case .bluetooth: return "Asked when you first wear AirPods"
+            case .bluetooth: return isWorn ? "macOS will ask for this" : "Asked when you first wear AirPods"
             default: break
             }
         }
@@ -416,12 +526,21 @@ private struct PermissionRow: View {
 struct LoginItemApprovalNotice: View {
     let isOn: Bool
 
+    /// Re-read while shown, so approving in System Settings clears it without reopening the window.
+    @State private var needsApproval = false
+
     var body: some View {
-        if isOn, SMAppService.mainApp.status == .requiresApproval {
-            HStack {
-                PaneNotice(text: "Waiting for your approval in Login Items.")
-                Spacer()
-                Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+        VStack(spacing: 0) {
+            if isOn, needsApproval {
+                PaneNoticeRow(text: "Waiting for your approval in Login Items.") {
+                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }.fixedSize()
+                }
+            }
+        }
+        .task(id: isOn) {
+            while !Task.isCancelled {
+                needsApproval = SMAppService.mainApp.status == .requiresApproval
+                try? await Task.sleep(for: .seconds(2))
             }
         }
     }

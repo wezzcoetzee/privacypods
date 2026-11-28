@@ -135,6 +135,14 @@ and then a sticky `lockFailedAt` issue that survives their return, until a lock 
 dismiss it in the Status window. The displays stay blurred either way, so a failed lock costs the
 user a warning rather than their screen.
 
+Input does not lift that blur, because a passer-by's mouse is input too. `AwayPolicyRunner` never
+steps down from `.lock` on presence alone: a lock that took closes the run gate, which replaces the
+runner, so a `.lock` it still holds is pending or failed. It stands down only when the owner is
+provably back: their head turns back into an anchor recorded before the lock was asked for, or
+they dismiss the failure. Anchors set since then do not count, because input sets anchors and a
+passer-by's typing would anchor a display to wherever the owner's head happens to be. Pause, Quit and that Unblur Screens button stay reachable from the menu bar,
+so after a failed lock the blur stops a glance, not someone who sets out to get past it.
+
 ## Permissions
 
 | Permission | Needed by | Without it |

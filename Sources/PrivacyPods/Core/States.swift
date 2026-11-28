@@ -63,9 +63,9 @@ enum CaptureAvailability: Hashable, Sendable {
         switch self {
         case .available: nil
         case .unavailable(.screenRecordingDenied):
-            "This display is dark because Screen Recording is off. To blur it instead, choose Allow Screen Recording… in the PrivacyPods menu."
+            "Dark, not blurred: Screen Recording is not allowed. Choose Allow\u{00A0}Screen\u{00A0}Recording… in the PrivacyPods menu."
         case .unavailable(.captureFailed):
-            "PrivacyPods cannot capture this display, so it stays covered. To try again, choose Retry Display Capture in the PrivacyPods menu."
+            "PrivacyPods cannot capture this display, so it stays covered. To try again, choose Retry\u{00A0}Display\u{00A0}Capture in the PrivacyPods menu."
         }
     }
 }

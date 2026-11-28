@@ -20,14 +20,18 @@ struct DisplayInfo: Hashable, Sendable, Identifiable {
 extension DisplayInfo {
     /// `NSScreenNumber` is the only supported bridge from `NSScreen` to `CGDirectDisplayID`;
     /// go through here rather than re-deriving it.
+    /// Two identical monitors share a `localizedName`, so later ones get " (2)", " (3)" to tell them apart.
     @MainActor
     static func current() -> [DisplayInfo] {
-        NSScreen.screens.compactMap { screen in
+        var seen: [String: Int] = [:]
+        return NSScreen.screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
             else { return nil }
+            let count = seen[screen.localizedName, default: 0] + 1
+            seen[screen.localizedName] = count
             return DisplayInfo(
                 id: DisplayID(number.uint32Value),
-                name: screen.localizedName,
+                name: count == 1 ? screen.localizedName : "\(screen.localizedName) (\(count))",
                 frame: screen.frame
             )
         }

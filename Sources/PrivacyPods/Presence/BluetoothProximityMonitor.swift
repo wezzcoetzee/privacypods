@@ -53,10 +53,12 @@ final class BluetoothProximityMonitor {
         }
     }
 
+    /// The next session gets its own allowance of misses.
     func stop() {
         generation &+= 1
         task?.cancel()
         task = nil
+        fallbackMisses = 0
         clearReadings()
     }
 

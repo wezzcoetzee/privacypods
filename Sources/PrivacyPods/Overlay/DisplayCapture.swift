@@ -70,6 +70,11 @@ final class DisplayCapture {
     func resize(to pointSize: CGSize) {
         guard pointSize != self.pointSize else { return }
         self.pointSize = pointSize
+        restart()
+    }
+
+    /// Relaunches a running capture, including one that gave up. A stopped one stays stopped.
+    func restart() {
         guard isRunning else { return }
         let radius = self.radius
         stop()

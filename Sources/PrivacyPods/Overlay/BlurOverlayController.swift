@@ -33,6 +33,13 @@ final class BlurOverlayController: NSObject, OverlayControlling {
         apply()
     }
 
+    /// The windows stay up: tearing them down would show the screen while the new ones fade in.
+    func retryCapture() {
+        for surface in surfaces.values {
+            surface.restartCapture()
+        }
+    }
+
     func teardown() {
         request = nil
         for surface in surfaces.values {

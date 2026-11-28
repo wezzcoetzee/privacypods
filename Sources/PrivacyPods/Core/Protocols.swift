@@ -73,6 +73,8 @@ protocol OverlayControlling: AnyObject {
 
     /// Absolute and idempotent: anything currently blurred and not listed fades out.
     func setBlurred(_ displays: Set<DisplayID>, radius: Double, notices: [DisplayID: String])
+    /// Relaunches every running capture, including ones that gave up, without uncovering anything.
+    func retryCapture()
     func teardown()
 }
 
