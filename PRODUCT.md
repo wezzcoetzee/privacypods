@@ -50,6 +50,7 @@ It needs no camera, no extra hardware and no setup ritual: the sensor is the hea
 ## Evidence on Hand
 
 - Store-size images (2880×1800) in `docs/appstore/`: real renders of the app's windows and menu; the documents behind the blur are made up.
+- Plain window captures for the README in `docs/screenshots/`, taken with `scripts/snapshots.sh`.
 - `scripts/snapshots.sh` renders every window, menu, icon state and overlay against fake sensors.
 - The app has not yet been exercised on real AirPods hardware. No users, testimonials, reviews, press or usage numbers exist. Do not fabricate any of them, and do not claim hardware-verified behavior until it is.
 - No license file is checked in.
