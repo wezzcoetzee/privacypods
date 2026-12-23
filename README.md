@@ -30,14 +30,18 @@ leaving and never locks; it only blurs if you ask it to.
 
 ## Screenshots
 
+| Status | First-run setup | Settings |
+| --- | --- | --- |
+| ![The Status window while everything works](docs/screenshots/status.png) | ![The Status window walking through setup](docs/screenshots/setup.png) | ![The Settings window](docs/screenshots/settings.png) |
+
+These are the app's own windows, captured with `scripts/snapshots.sh` against fake sensors.
+
 | | |
 | --- | --- |
-| ![Only the display you are looking at stays readable](docs/appstore/02-displays.png) | ![Walk away and it locks: the Settings window](docs/appstore/03-lock.png) |
-| ![The menu bar icon and menu](docs/appstore/04-menu.png) | ![First launch: the Status window walks you through setup](docs/appstore/05-setup.png) |
-| ![The Status window while everything works](docs/appstore/06-status.png) | ![When the AirPods go quiet it says so and never locks](docs/appstore/07-honest.png) |
+| ![Only the display you are looking at stays readable](docs/appstore/02-displays.png) | ![The menu bar icon and menu](docs/appstore/04-menu.png) |
 
-These are the store-size (2880×1800) images in `docs/appstore/`. The windows and menu in them
-are real renders of the app; the documents behind the blur are made up.
+These two are store-size (2880×1800) images from `docs/appstore/`. The menu is a real render of the
+app; the documents behind the blur are made up.
 
 ## Supported headphones
 
