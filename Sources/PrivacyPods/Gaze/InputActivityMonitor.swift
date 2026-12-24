@@ -7,15 +7,14 @@ final class InputActivityMonitor: InputActivityProviding {
 
     private let continuation: AsyncStream<InputActivity>.Continuation
     private var monitors: [Any] = []
-    private var permissionWatch: Task<Void, Never>?
     private var detector = SustainedInputDetector()
     private var lastActivity: Date?
+    private var lastPointerSample: Date?
 
-    /// Throttle: mouse-moved events alone arrive about sixty times a second.
+    /// Throttle: mouse-moved events alone arrive 60–120 times a second.
     private let activityInterval: TimeInterval = 0.5
-
-    /// TCC sends no notification when Input Monitoring is granted mid-session, so poll.
-    private static let permissionPollInterval: Duration = .seconds(5)
+    /// Well below `SustainedInputDetector`'s 100 ms continuity gap, so continuous motion still registers.
+    private let pointerSampleInterval: TimeInterval = 0.025
 
     private static let mask: NSEvent.EventTypeMask = [
         .keyDown, .flagsChanged,
@@ -34,15 +33,13 @@ final class InputActivityMonitor: InputActivityProviding {
     func start() {
         guard monitors.isEmpty else { return }
         install()
-        watchForPermission()
     }
 
     func stop() {
-        permissionWatch?.cancel()
-        permissionWatch = nil
         removeMonitors()
         detector.reset()
         lastActivity = nil
+        lastPointerSample = nil
     }
 
     /// Global sees other apps, local sees our own windows; never the same event. Pointer events
@@ -64,31 +61,25 @@ final class InputActivityMonitor: InputActivityProviding {
         monitors.removeAll()
     }
 
-    /// Keyboard events only reach monitors installed after the Input Monitoring grant, so reinstall.
-    private func watchForPermission() {
-        guard !hasInputMonitoring else { return }
-        Log.gaze.notice("Input Monitoring not granted: keyboard anchoring unavailable until it is")
-        permissionWatch = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: Self.permissionPollInterval) } catch { return }
-                // A cancel landing as the sleep finishes must not reinstall monitors `stop()` removed.
-                guard let self, !Task.isCancelled else { return }
-                guard hasInputMonitoring else { continue }
-                Log.gaze.notice("Input Monitoring granted: reinstalling the event monitors")
-                install()
-                return
-            }
-        }
-    }
-
-    private var hasInputMonitoring: Bool { CGPreflightListenEventAccess() }
-
     private func handle(_ event: NSEvent) {
         let now = Date()
-        if let kind = Self.kind(of: event), detector.record(kind, at: now) {
-            lastActivity = now
-            continuation.yield(.sustained(at: now, cursor: NSEvent.mouseLocation))
-            return
+        if let kind = Self.kind(of: event) {
+            let shouldRecord: Bool
+            if kind == .pointer {
+                if let last = lastPointerSample, now.timeIntervalSince(last) < pointerSampleInterval {
+                    shouldRecord = false
+                } else {
+                    lastPointerSample = now
+                    shouldRecord = true
+                }
+            } else {
+                shouldRecord = true
+            }
+            if shouldRecord, detector.record(kind, at: now) {
+                lastActivity = now
+                continuation.yield(.sustained(at: now, cursor: NSEvent.mouseLocation))
+                return
+            }
         }
         guard lastActivity.map({ now.timeIntervalSince($0) >= activityInterval }) ?? true else { return }
         lastActivity = now

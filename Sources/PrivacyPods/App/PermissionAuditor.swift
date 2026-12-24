@@ -72,6 +72,9 @@ final class PermissionAuditor: PermissionAuditing {
     func refresh() {
         let current = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, currentStatus(of: $0)) })
         if current != cachedStatuses { cachedStatuses = current }
+        if bluetoothProbe != nil, current[.bluetooth] != .notDetermined {
+            bluetoothProbe = nil
+        }
     }
 
     private func currentStatus(of permission: Permission) -> PermissionStatus {

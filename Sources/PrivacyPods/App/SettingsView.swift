@@ -135,7 +135,11 @@ struct SettingsView: View {
                 LoginItemApprovalNotice(isOn: settings.settings.launchAtLogin)
             }
         }
-        .task {
+        .task(id: settings.settings.blurMode != .off && settings.settings.chosenFailMode == .open) {
+            guard settings.settings.blurMode != .off, settings.settings.chosenFailMode == .open else {
+                notificationsOff = false
+                return
+            }
             while !Task.isCancelled {
                 notificationsOff = await HeadDataNotice.areNotificationsOff()
                 try? await Task.sleep(for: .seconds(2))

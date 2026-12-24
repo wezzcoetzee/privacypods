@@ -538,6 +538,10 @@ struct LoginItemApprovalNotice: View {
             }
         }
         .task(id: isOn) {
+            guard isOn else {
+                needsApproval = false
+                return
+            }
             while !Task.isCancelled {
                 needsApproval = SMAppService.mainApp.status == .requiresApproval
                 try? await Task.sleep(for: .seconds(2))

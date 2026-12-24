@@ -56,11 +56,17 @@ final class PresenceEngine: PresenceProviding {
     func ingest(_ event: HeadTrackingEvent) {
         switch event {
         case .sample(let sample):
+            let wasWalking = gait.isWalking
             gait.ingest(sample)
+            guard gait.isWalking != wasWalking else { return }
         case .wearState(let wear):
             evidence.observe(wear: wear, at: Date())
             if !wear.isWorn { gait.reset() }
-            if wear.isWorn, ticker != nil { proximity.start() }
+            if wear.isWorn, ticker != nil {
+                proximity.start()
+            } else if wear == .unknown(.noHeadphonesConnected) {
+                proximity.stop()
+            }
         }
         evaluate()
     }
@@ -79,5 +85,6 @@ final class PresenceEngine: PresenceProviding {
         evidence.isWalking = gait.isWalking
         evidence.proximity = proximity.trend
         state = evidence.resolve(at: Date())
+        proximity.setStationaryAtDesk(!gait.isWalking && state == .present)
     }
 }

@@ -26,14 +26,18 @@ struct GaitDetector {
 
         window.append((sample.timestamp, sample.userAcceleration))
         let cutoff = sample.timestamp.addingTimeInterval(-Self.window)
-        window.removeAll { $0.time < cutoff }
+        if let firstValid = window.firstIndex(where: { $0.time >= cutoff }) {
+            if firstValid > 0 { window.removeFirst(firstValid) }
+        } else {
+            window.removeAll(keepingCapacity: true)
+        }
 
         guard shouldEvaluate(at: sample.timestamp) else { return }
         isWalking = windowShowsGait()
     }
 
     mutating func reset() {
-        window.removeAll()
+        window.removeAll(keepingCapacity: true)
         lastEvaluation = nil
         isWalking = false
     }
@@ -54,36 +58,52 @@ struct GaitDetector {
             window.count >= 8
         else { return false }
 
-        let times = window.map(\.time)
-        let axes: [KeyPath<Vector3, Double>] = [\.x, \.y, \.z]
-        return axes.contains { axis in
-            hasWalkingCadence(window.map { $0.acceleration[keyPath: axis] }, at: times)
-        }
+        return hasWalkingCadence(axis: \.x)
+            || hasWalkingCadence(axis: \.y)
+            || hasWalkingCadence(axis: \.z)
     }
 
     /// Reads the cadence off upward crossings of the axis's own mean. The hysteresis band scales
     /// with the signal, so a noisy-but-still axis cannot rattle out a plausible step rate.
-    private func hasWalkingCadence(_ values: [Double], at times: [Date]) -> Bool {
-        let mean = values.reduce(0, +) / Double(values.count)
-        let variance = values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)
-        let rms = variance.squareRoot()
+    private func hasWalkingCadence(axis: KeyPath<Vector3, Double>) -> Bool {
+        let count = Double(window.count)
+        var sum = 0.0
+        for sample in window {
+            sum += sample.acceleration[keyPath: axis]
+        }
+        let mean = sum / count
+
+        var varianceSum = 0.0
+        for sample in window {
+            let delta = sample.acceleration[keyPath: axis] - mean
+            varianceSum += delta * delta
+        }
+        let rms = (varianceSum / count).squareRoot()
         guard rms >= Self.minimumAmplitude else { return false }
 
         let hysteresis = rms / 2
-        var crossings: [Date] = []
+        let lower = mean - hysteresis
+        let upper = mean + hysteresis
+        var firstCrossing: Date?
+        var lastCrossing: Date?
+        var crossingCount = 0
         var belowBand = false
-        for (value, time) in zip(values, times) {
-            if value < mean - hysteresis {
+
+        for sample in window {
+            let value = sample.acceleration[keyPath: axis]
+            if value < lower {
                 belowBand = true
-            } else if belowBand, value > mean + hysteresis {
-                crossings.append(time)
+            } else if belowBand, value > upper {
+                if firstCrossing == nil { firstCrossing = sample.time }
+                lastCrossing = sample.time
+                crossingCount += 1
                 belowBand = false
             }
         }
 
-        guard crossings.count >= 3, let first = crossings.first, let last = crossings.last else { return false }
+        guard crossingCount >= 3, let first = firstCrossing, let last = lastCrossing else { return false }
         let span = last.timeIntervalSince(first)
         guard span > 0 else { return false }
-        return Self.cadence.contains(Double(crossings.count - 1) / span)
+        return Self.cadence.contains(Double(crossingCount - 1) / span)
     }
 }

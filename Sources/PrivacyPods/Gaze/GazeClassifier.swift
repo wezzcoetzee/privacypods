@@ -103,11 +103,19 @@ final class GazeClassifier: GazeClassifying {
 
     /// The display id breaks exact ties, so two identical anchors cannot flicker.
     private func nearestAnchoredDisplay(to pose: HeadPose) -> DisplayID? {
-        store.anchors.values
-            .map { (display: $0.display, distance: cone.normalizedDistance(pose.offset(from: $0.pose))) }
-            .filter { $0.distance <= 1 }
-            .min { ($0.distance, $0.display.rawValue) < ($1.distance, $1.display.rawValue) }?
-            .display
+        var best: (display: DisplayID, distance: Double)?
+        for anchor in store.anchors.values {
+            let distance = cone.normalizedDistance(pose.offset(from: anchor.pose))
+            guard distance <= 1 else { continue }
+            if let current = best {
+                if (distance, anchor.display.rawValue) < (current.distance, current.display.rawValue) {
+                    best = (anchor.display, distance)
+                }
+            } else {
+                best = (anchor.display, distance)
+            }
+        }
+        return best?.display
     }
 
     private func transition(to next: GazeState) {
