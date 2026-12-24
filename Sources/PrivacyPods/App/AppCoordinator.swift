@@ -134,7 +134,9 @@ final class AppCoordinator {
     /// The display under the pointer. Beeps when it cannot anchor, so a press without head data is
     /// not mistaken for success.
     private func anchorTarget() -> DisplayID? {
-        guard canReanchor, let display = DisplayInfo.containing(NSEvent.mouseLocation)?.id else {
+        let cursor = NSEvent.mouseLocation
+        let display = displays.first { $0.frame.contains(cursor) }?.id ?? DisplayInfo.containing(cursor)?.id
+        guard canReanchor, let display else {
             NSSound.beep()
             announce(anchorUnavailableReason ?? "Put the pointer on a display first.")
             return nil
@@ -280,8 +282,14 @@ final class AppCoordinator {
     func refreshPermissions() {
         let couldType = canType
         permissions.refresh()
-        // Overlay advice names typing only when it works.
-        if canType != couldType { recomputeOverlay() }
+        // Overlay advice names typing only when it works; keyboard monitors also need reinstalling after a grant.
+        if canType != couldType {
+            if isRunGateOpen, canType {
+                inputActivity.stop()
+                inputActivity.start()
+            }
+            recomputeOverlay()
+        }
         if isRunGateOpen, wearState == .unknown(.permissionDenied), permissions.status(of: .motion) == .granted {
             restartHeadTracking()
         }
@@ -448,7 +456,9 @@ final class AppCoordinator {
 
     private func handle(_ activity: InputActivity) {
         presence.ingest(activity)
-        if case .sustained(_, let cursor) = activity, let display = DisplayInfo.containing(cursor)?.id {
+        if case .sustained(_, let cursor) = activity,
+            let display = displays.first(where: { $0.frame.contains(cursor) })?.id ?? DisplayInfo.containing(cursor)?.id
+        {
             gaze.anchor(display, source: .sustainedInput)
         }
     }

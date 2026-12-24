@@ -9,7 +9,7 @@ final class HeadphoneMotionTracker: HeadTrackingProviding {
 
     var wearState: WearState { machine.state }
 
-    private static let watchdogInterval: Duration = .milliseconds(250)
+    private static let watchdogInterval: Duration = .milliseconds(500)
 
     private static let authorizationProbeTimeout: Duration = .seconds(2)
 

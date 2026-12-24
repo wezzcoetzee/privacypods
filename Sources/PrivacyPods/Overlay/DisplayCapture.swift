@@ -8,7 +8,7 @@ import os
 @MainActor
 final class DisplayCapture {
     /// Blurring downscaled frames is cheaper and harder to read than at native size; sigma is scaled to match.
-    private static let maxCaptureWidth: CGFloat = 960
+    private static let maxCaptureWidth: CGFloat = 480
     private static let framesPerSecond: Int32 = 4
     /// One launch plus two retries; retrying forever would hide the failure from the user.
     private static let maxLaunchAttempts = 3
@@ -195,7 +195,7 @@ final class DisplayCapture {
         configuration.height = Int((pointSize.height * scale).rounded())
         configuration.scalesToFit = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: Self.framesPerSecond)
-        configuration.queueDepth = 3
+        configuration.queueDepth = 2
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = false

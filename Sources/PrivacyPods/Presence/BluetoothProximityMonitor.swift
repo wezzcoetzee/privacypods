@@ -18,6 +18,8 @@ final class BluetoothProximityMonitor {
     private static let pollInterval: TimeInterval = 1
     /// `system_profiler` costs about a second of CPU.
     private static let fallbackPollInterval: TimeInterval = 5
+    /// Slow baseline while the user is stationary at the desk; ramps back to `fallbackPollInterval` on walking/away.
+    private static let idleFallbackPollInterval: TimeInterval = 30
     /// Consecutive empty `system_profiler` reads before giving up for the session.
     private static let fallbackMissLimit = 5
     private static let trendWindow: TimeInterval = 20
@@ -36,7 +38,9 @@ final class BluetoothProximityMonitor {
     private var source: Source = .ioBluetooth
     private var task: Task<Void, Never>?
     private var fallbackMisses = 0
+    private var followedDevice: IOBluetoothDevice?
     private var followedAddress: String?
+    private var isStationaryAtDesk = true
     /// Bumped by `stop()`, so a slow `system_profiler` answer cannot resurrect a stopped monitor.
     private var generation = 0
 
@@ -44,12 +48,19 @@ final class BluetoothProximityMonitor {
 
     func start() {
         guard task == nil else { return }
-        let generation = generation
-        task = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, let interval = await self.poll(generation: generation) else { return }
-                try? await Task.sleep(for: .seconds(interval))
-            }
+        launchPollLoop()
+    }
+
+    /// Backs off the expensive `system_profiler` subprocess while the user is stationary at the desk.
+    /// Leaving that state wakes the poll loop immediately so a falling RSSI trend is caught quickly.
+    func setStationaryAtDesk(_ stationary: Bool) {
+        guard stationary != isStationaryAtDesk else { return }
+        isStationaryAtDesk = stationary
+        if !stationary, source == .systemProfiler, task != nil {
+            generation &+= 1
+            task?.cancel()
+            task = nil
+            launchPollLoop()
         }
     }
 
@@ -59,7 +70,19 @@ final class BluetoothProximityMonitor {
         task?.cancel()
         task = nil
         fallbackMisses = 0
+        followedDevice = nil
+        followedAddress = nil
         clearReadings()
+    }
+
+    private func launchPollLoop() {
+        let generation = generation
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let interval = await self.poll(generation: generation) else { return }
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+            }
+        }
     }
 
     /// Returns the delay before the next poll, or `nil` to stop polling.
@@ -98,13 +121,20 @@ final class BluetoothProximityMonitor {
 
         fallbackMisses = 0
         record(rssi)
-        return Self.fallbackPollInterval
+        return isStationaryAtDesk ? Self.idleFallbackPollInterval : Self.fallbackPollInterval
     }
 
     /// CoreMotion never names its source, so this approximates it: connected, audio class, and
     /// preferably Apple's vendor ID, which separates AirPods from a paired speaker.
     private func connectedHeadphones() -> IOBluetoothDevice? {
-        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return nil }
+        if let followedDevice, followedDevice.isConnected() {
+            return followedDevice
+        }
+        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
+            followedDevice = nil
+            followedAddress = nil
+            return nil
+        }
         // Match on class and connection state, not on name: AirPods keep stale pairing records
         // that share a name with the live one.
         let audio = paired.filter {
@@ -112,9 +142,11 @@ final class BluetoothProximityMonitor {
         }
 
         guard let chosen = audio.first(where: isApple) ?? audio.first else {
+            followedDevice = nil
             followedAddress = nil
             return nil
         }
+        followedDevice = chosen
         if chosen.addressString != followedAddress {
             followedAddress = chosen.addressString
             Log.presence.notice("Proximity is following \(chosen.nameOrAddress ?? "an unnamed device", privacy: .public)")

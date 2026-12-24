@@ -5,11 +5,14 @@ final class BlurOverlayController: NSObject, OverlayControlling {
     let captureEvents: AsyncStream<CaptureAvailability>
     private(set) var captureAvailability: CaptureAvailability = .available
 
+    private static let idleReclaimDelay: Duration = .seconds(15)
+
     private let captureContinuation: AsyncStream<CaptureAvailability>.Continuation
-    private let renderer = BlurRenderer()
+    private var renderer: BlurRenderer?
     private var displays: [DisplayID: DisplayInfo]
     private var surfaces: [DisplayID: DisplaySurface] = [:]
     private var surfaceAvailability: [DisplayID: CaptureAvailability] = [:]
+    private var reclaimTasks: [DisplayID: Task<Void, Never>] = [:]
     private var request: (displays: Set<DisplayID>, radius: Double, notices: [DisplayID: String])?
 
     override init() {
@@ -42,11 +45,14 @@ final class BlurOverlayController: NSObject, OverlayControlling {
 
     func teardown() {
         request = nil
+        reclaimTasks.values.forEach { $0.cancel() }
+        reclaimTasks.removeAll()
         for surface in surfaces.values {
             surface.teardown()
         }
         surfaces.removeAll()
         surfaceAvailability.removeAll()
+        renderer = nil
         publishAvailability()
     }
 
@@ -55,22 +61,41 @@ final class BlurOverlayController: NSObject, OverlayControlling {
         let radius = request?.radius ?? 0
 
         for id in wanted {
+            reclaimTasks.removeValue(forKey: id)?.cancel()
             surface(for: id)?.show(radius: radius, notice: request?.notices[id])
         }
         for (id, surface) in surfaces where !wanted.contains(id) {
             surface.hide()
+            scheduleReclaim(for: id)
         }
     }
 
     private func surface(for id: DisplayID) -> DisplaySurface? {
         if let existing = surfaces[id] { return existing }
         guard let display = displays[id] else { return nil }
-        let surface = DisplaySurface(display: display, renderer: renderer) { [weak self] reporter, availability in
+        let activeRenderer = renderer ?? BlurRenderer()
+        renderer = activeRenderer
+        let surface = DisplaySurface(display: display, renderer: activeRenderer) { [weak self] reporter, availability in
             self?.surfaceAvailability[reporter] = availability
             self?.publishAvailability()
         }
         surfaces[id] = surface
         return surface
+    }
+
+    /// Reclaims hidden full-screen overlay windows and the Metal/CoreImage context after a quiet spell.
+    private func scheduleReclaim(for id: DisplayID) {
+        guard reclaimTasks[id] == nil else { return }
+        reclaimTasks[id] = Task { [weak self] in
+            do { try await Task.sleep(for: Self.idleReclaimDelay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.reclaimTasks[id] = nil
+            guard !(self.request?.displays.contains(id) ?? false) else { return }
+            self.surfaces.removeValue(forKey: id)?.teardown()
+            self.surfaceAvailability[id] = nil
+            if self.surfaces.isEmpty { self.renderer = nil }
+            self.publishAvailability()
+        }
     }
 
     private func publishAvailability() {
@@ -98,11 +123,13 @@ final class BlurOverlayController: NSObject, OverlayControlling {
             if let display = displays[id] {
                 surface.update(with: display)
             } else {
+                reclaimTasks.removeValue(forKey: id)?.cancel()
                 surface.teardown()
                 surfaces[id] = nil
                 surfaceAvailability[id] = nil
             }
         }
+        if surfaces.isEmpty { renderer = nil }
         publishAvailability()
         apply()
     }
