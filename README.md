@@ -12,6 +12,8 @@ leaving and never locks; it only blurs if you ask it to.
 > head-tracking, blur and lock paths have not been watched on real hardware yet.
 > `Sources/PrivacyPods/Core/README.md` is the contract.
 
+[ARCHITECTURE.md](ARCHITECTURE.md) shows how the parts fit together.
+
 ## What it does
 
 - Reads head orientation from your AirPods and works out which display you are looking at.
