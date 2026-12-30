@@ -143,8 +143,8 @@ The palette is black and white, plus a near-black for covered screens and one si
 - **Headline** (semibold, 17px): The Status window's first line, which says what the app is doing right now ("Looking at Built-in Retina Display"). Marked as a header for VoiceOver.
 - **Title** (semibold, 13px): Section titles in Settings and Status (Blur, Lock, Permissions), with the hairline directly under them.
 - **Body** (regular, 13px, tabular digits): Row labels and values. Values use monospaced digits so times and percentages don't jitter.
-- **Callout** (regular, 12px): Notices and explanatory lines under a setting.
-- **Caption** (regular, 10px): Permission rationale under a permission title, shown only when there is something to decide.
+- **Callout** (regular, 12px): Notices and section lead lines.
+- **Caption** (regular, 10px): The explanation under a row's label, such as what a setting does or a permission's rationale.
 - **Overlay notice** (semibold, 17px, centered, at most 600px wide and 80% of the display width): The one line on a covered display that says why it is blind, with a soft black text shadow instead of a backing plate.
 - **Store display** (bold, 64px, line height 1.04, tracking -0.03em; 56px on stacked slides): Store headlines like "Look away. Your screen blurs."
 - **Store body** (regular, 24px, line height 1.38, Soft White): One or two plain sentences under the headline.

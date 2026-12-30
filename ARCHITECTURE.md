@@ -96,7 +96,7 @@ stateDiagram-v2
 
 | Rule | What breaks otherwise |
 |---|---|
-| Missing head data is `unknown`, never `away` or "not worn" | The Mac locks while its owner is reading, or because an iPhone took the AirPods |
+| Missing head data is `unknown`, never `away` or "not worn". Presence turns it into `away` only when the AirPods disconnect soon after being worn and no input follows ([`AwayEvidence`](Sources/PrivacyPods/Presence/AwayEvidence.swift)) | The Mac locks while its owner is reading, or because an iPhone took the AirPods |
 | `FailMode` governs blur only | A sensor gap would become a lock |
 | A lock counts only once the screen-locked notification arrives | The `pmset` fallback sleeps the displays without locking unless "Require password" is immediate |
 | Each `events` stream has one consumer | A second `for await` loop splits the events between them |
