@@ -90,6 +90,9 @@ sample at motion rates. Good enough for coarse proximity; not good enough for an
 - `motion.swift` — head tracking probe. Tees to `$MOTION_LOG` (default `/tmp/privacypods-motion.log`).
 - `bt.swift` — paired-device enumeration + RSSI attempts.
 - `HeadphoneMotionSpike.app` — minimal bundle (Info.plist + ad-hoc signature) that TCC will prompt for.
+  Not checked in: before the repro, create `Contents/MacOS/` and a `Contents/Info.plist` with
+  `CFBundleIdentifier` `com.wcoetzee.privacypods.spike`, `CFBundleExecutable` `HeadphoneMotionSpike`
+  and `NSMotionUsageDescription`, then run the rebuild commands below.
 
 ## Repro
 

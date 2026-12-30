@@ -16,7 +16,8 @@ through the App Store.
 no head orientation at all, so this is the one permission with no fallback: everything else in
 the app (gaze, presence, overlay) is downstream of it.
 
-**Declared as:** `NSMotionUsageDescription` in `Supporting/Info.plist`.
+**Declared as:** `NSMotionUsageDescription` in `project.yml`, which XcodeGen writes into the generated
+`Supporting/Info.plist`.
 
 **Requesting it:** the first call to `CMHeadphoneMotionManager.startDeviceMotionUpdates` triggers
 the system prompt, so there is no authorization API to call: asking means running a short-lived
@@ -36,7 +37,7 @@ through LaunchServices (Finder, Spotlight, `open -n PrivacyPods.app`). This is a
 constraint, not a bug: PrivacyPods can never be driven as a CLI tool.
 
 **Without it:** `WearState` is permanently `.unknown(.permissionDenied)`. No gaze, no presence
-walking evidence, nothing blurs, nothing locks.
+walking evidence, nothing locks, and nothing blurs unless "If head data stops" is Blur.
 
 ## Screen Recording
 
@@ -74,12 +75,12 @@ Status comes from `IOHIDCheckAccess`, which (unlike `CGPreflightListenEventAcces
 
 **Without it:** the global monitor is still installed and pointer events arrive, but keyboard
 events do not reach it. Anchoring leans on pointer bursts and the re-anchor shortcut (⌃⌥⌘R by default), and
-typing no longer resets the away timers; only pointer movement, the re-anchor shortcut and, indirectly, gaze
+typing no longer resets the away timers; only pointer events and, indirectly, gaze
 returning to `.looking` do. This is a real usability loss, not a crash: the app keeps working, it
 just needs a manual nudge after long idle stretches. Since keyboard events only reach monitors
-installed *after* the grant, `InputActivityMonitor` polls `CGPreflightListenEventAccess` every
-five seconds while the permission is missing and reinstalls its monitors when it flips, so typing
-starts counting within about five seconds of the grant with no relaunch.
+installed *after* the grant, `AppCoordinator.refreshPermissions()` restarts `InputActivityMonitor`
+when the status flips. The coordinator calls it every five seconds while any permission is not
+granted, so typing starts counting within about five seconds of the grant with no relaunch.
 
 ## Bluetooth
 
@@ -91,9 +92,9 @@ away, never a trigger on its own.
 **Requesting it:** macOS asks the first time the monitor runs, which is when the AirPods are
 first worn: `PresenceEngine` starts proximity on the first worn sample, so the prompt arrives in
 context rather than the moment the app opens. The Status window reads the
-state from `CBManager.authorization` without prompting; its button creates a
-`CBCentralManager` while the state is undetermined (which raises the prompt once) and opens the
-Bluetooth privacy pane after that.
+state from `CBManager.authorization` without prompting. It offers no button while the state is
+undetermined (`AppCoordinator.canRequest` refuses); once refused, its button opens the Bluetooth
+privacy pane.
 
 **Without it:** walking away is judged from head motion and input alone. It degrades the app
 rather than breaking it, so it never badges the menu bar icon.

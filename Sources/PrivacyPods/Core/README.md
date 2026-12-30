@@ -13,7 +13,7 @@ needed by one, it stays there.
 | Directory | Owns | Implements from Core |
 | --- | --- | --- |
 | `Core` | Shared value types and protocols. Frozen; propose changes, do not edit in place. | none |
-| `HeadTracking` | `CMHeadphoneMotionManager`, quaternion to `HeadPose`, the sample-gap watchdog | `HeadTrackingProviding` |
+| `HeadTracking` | `CMHeadphoneMotionManager`, attitude yaw and pitch to `HeadPose`, the sample-gap watchdog | `HeadTrackingProviding` |
 | `Gaze` | Anchor table, nearest-anchor classifier, grace window, `NSEvent` monitors, Carbon re-anchor hotkey | `GazeClassifying`, `InputActivityProviding` |
 | `Overlay` | One window per display, `SCStream` capture, `CIGaussianBlur`, the dark scrim over it | `OverlayControlling` |
 | `Presence` | Gait detection, Bluetooth proximity, away evidence rules, screen lock | `PresenceProviding`, `ScreenLocking` |
@@ -32,8 +32,8 @@ Two rules, and they do not overlap:
   Every such stream is **single-consumer**: the provider builds it once at init and `App` is the
   only reader. Do not hand the stream to two `for await` loops; they will split the events
   between them. If a second consumer is ever needed, `App` fans out.
-- **UI state uses `@Observable`.** `App`'s settings store, permission auditor and menu-bar view
-  model are `@MainActor @Observable` classes that SwiftUI reads directly. They mirror stream
+- **UI state uses `@Observable`.** `App`'s coordinator, settings store and permission
+  auditor are `@MainActor @Observable` classes that SwiftUI reads directly. They mirror stream
   values into properties; they are not a second event channel.
 
 Every stream emits on change only. None of them replay the current value, so read the paired
@@ -73,7 +73,8 @@ sample callbacks, `system_profiler`), it hops back to the main actor before emit
   is the only supported `NSScreen` to `CGDirectDisplayID` bridge and it is easy to get wrong.
   Both are snapshots, valid until the next `didChangeScreenParametersNotification`.
 - **`DisplayAnchor`**: `display`, `pose`, `capturedAt`, `source`. `Source` is `.sustainedInput`
-  or `.hotkey`; a hotkey anchor overrides a sustained-input one unconditionally.
+  or `.hotkey`. The newer anchor wins whatever its source; on a tie the hotkey does, so the
+  shortcut's own keystrokes cannot overwrite the anchor it just set.
 
 ### States.swift
 
@@ -173,14 +174,15 @@ Notes the signatures do not carry:
   `PermissionAuditing.request(.motion)` runs `HeadphoneMotionTracker.requestAuthorization()`,
   which opens the motion stream for up to two seconds. That is a sensor start, so the UI asks
   through `AppCoordinator.request(_:)` rather than the auditor directly, and the probe never
-  runs behind the app's enabled/unlocked gate. The other two permissions have no side effect.
+  runs behind the app's enabled/unlocked gate. Requesting the other three starts no sensor.
 - `ScreenLocking.lock()` returns whether anything took effect. `SACLockScreenImmediate` can fail
   and the display-sleep fallback only locks when the password delay is immediate, so a caller
   that ignores the result can believe it locked a Mac that is still showing the user's screen.
 - `OverlayControlling.setBlurred(_:radius:notices:)` is idempotent and absolute, not a delta. Pass the
   full set every time; anything blurred and not in the set fades out.
-- `PermissionAuditing.refresh()` exists because TCC sends no change notifications. Call it when
-  the Status window appears and when the app returns to the foreground.
+- `PermissionAuditing.refresh()` exists because TCC sends no change notifications. The Status window calls
+  it every two seconds while open, the menu each time it opens, and `AppCoordinator` every five
+  seconds while any permission is not granted.
 
 ## Ground truth from the spike
 
