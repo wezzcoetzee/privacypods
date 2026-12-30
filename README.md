@@ -10,7 +10,7 @@ leaving and never locks; it only blurs if you ask it to.
 
 > Status: complete and wired, but only ever exercised on a Mac without AirPods paired. The
 > head-tracking, blur and lock paths have not been watched on real hardware yet.
-> `Sources/PrivacyPods/Core/README.md` is the contract, `docs/ARCHITECTURE.md` is the map.
+> `Sources/PrivacyPods/Core/README.md` is the contract.
 
 ## What it does
 
